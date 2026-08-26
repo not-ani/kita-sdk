@@ -47,6 +47,51 @@ export const toolDefinitions = [
         "status"
       ]
     }
+  },
+  {
+    "name": "get_application",
+    "description": "Retrieves an application by identifier.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "borrowerName": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "created"
+          ]
+        }
+      },
+      "required": [
+        "borrowerName",
+        "createdAt",
+        "id",
+        "status"
+      ]
+    }
   }
 ] as const;
 
@@ -58,6 +103,8 @@ export async function executeGeneratedTool(
   switch (toolName) {
     case "create_application":
       return client.createApplication(input as ApplicationCreateRequest);
+    case "get_application":
+      return client.getApplication((input as { "id": string })["id"]);
     default:
       throw new Error(`Unknown tool: ${toolName}`);
   }

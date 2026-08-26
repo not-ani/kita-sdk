@@ -9,6 +9,7 @@ import {
   compilerVersion,
   schemaToJsonSchema,
   type ContractModel,
+  type OperationModel,
   type TypeModel,
 } from "./index.js";
 
@@ -45,16 +46,34 @@ function renderSchemas(contract: ContractModel): string {
     .join("\n\n");
 }
 
+function renderPath(operation: OperationModel): string {
+  if (operation.pathParameters.length === 0) return JSON.stringify(operation.path);
+  let path = operation.path.replaceAll("`", "\\`");
+  for (const parameter of operation.pathParameters) {
+    path = path.replaceAll(`{${parameter.name}}`, `\${encodeURIComponent(${parameter.name})}`);
+  }
+  return `\`${path}\``;
+}
+
 function renderSdk(contract: ContractModel): string {
   const methods = contract.operations
     .map((operation) => {
-      const request = renderType(operation.request.schema);
       const response = renderType(operation.success.data);
+      const parameters = [
+        ...operation.pathParameters.map(
+          (parameter) => `${parameter.name}: ${renderType(parameter.type)}`,
+        ),
+        ...(operation.request === undefined
+          ? []
+          : [`input: ${renderType(operation.request.schema)}`]),
+        "options: RequestOptions = {}",
+      ].join(", ");
       return `  /** ${operation.description} */
-  async ${operation.sdkMethod}(input: ${request}, options: RequestOptions = {}): Promise<${response}> {
+  async ${operation.sdkMethod}(${parameters}): Promise<${response}> {
     return this.request<${operation.success.envelope}>(
-      ${JSON.stringify(operation.path)},
-      input,
+      ${JSON.stringify(operation.method)},
+      ${renderPath(operation)},
+      ${operation.request === undefined ? "undefined" : "input"},
       options,
     ).then((envelope) => envelope.data);
   }`;
@@ -99,19 +118,24 @@ export class Underwriter {
 ${methods}
 
   private async request<TEnvelope>(
+    method: "GET" | "POST",
     path: string,
     body: unknown,
     options: RequestOptions,
   ): Promise<TEnvelope> {
-    const response = await this.fetchImplementation(\`${"${this.baseUrl}"}\${path}\`, {
-      method: "POST",
-      headers: {
-        authorization: \`Bearer ${"${this.apiKey}"}\`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
+    const headers: Record<string, string> = {
+      authorization: \`Bearer ${"${this.apiKey}"}\`,
+    };
+    const init: RequestInit = {
+      method,
+      headers,
       signal: options.signal,
-    });
+    };
+    if (body !== undefined) {
+      headers["content-type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    const response = await this.fetchImplementation(\`${"${this.baseUrl}"}\${path}\`, init);
     const decoded: unknown = await response.json();
     if (!response.ok) {
       throw new UnderwriterError(response.status, decoded as ErrorResponse);
@@ -127,24 +151,51 @@ function renderCli(contract: ContractModel): string {
     name: operation.cliCommand,
     operationId: operation.operationId,
     description: operation.description,
-    input: "JSON from --input <path> or stdin",
+    positional: operation.pathParameters.map((parameter) => parameter.name),
+    input: operation.request === undefined ? null : "JSON from --input <path> or stdin",
   }));
   const cases = contract.operations
-    .map(
-      (operation) => `    case ${JSON.stringify(operation.cliCommand)}:
-      return client.${operation.sdkMethod}(input as ${renderType(operation.request.schema)});`,
-    )
+    .map((operation) => {
+      const arguments_ = [
+        ...operation.pathParameters.map(
+          (parameter, index) =>
+            `positionalArgument(positionalArguments, ${index}, ${JSON.stringify(parameter.name)})`,
+        ),
+        ...(operation.request === undefined
+          ? []
+          : [`input as ${renderType(operation.request.schema)}`]),
+      ];
+      return `    case ${JSON.stringify(operation.cliCommand)}:
+      return client.${operation.sdkMethod}(${arguments_.join(", ")});`;
+    })
     .join("\n");
-  const importedTypes = [...new Set(contract.operations.map((operation) => renderType(operation.request.schema)))];
+  const importedTypes = [
+    ...new Set(
+      contract.operations.flatMap((operation) =>
+        operation.request?.schema.kind === "reference" ? [operation.request.schema.name] : [],
+      ),
+    ),
+  ];
   return `// ${sourceHeader}
 
-import { Underwriter, type ${importedTypes.join(", type ")} } from "@kita-lab/sdk";
+import { Underwriter${importedTypes.map((name) => `, type ${name}`).join("")} } from "@kita-lab/sdk";
 
 export const commandDefinitions = ${JSON.stringify(definitions, null, 2)} as const;
+
+function positionalArgument(
+  positionalArguments: readonly string[],
+  index: number,
+  name: string,
+): string {
+  const value = positionalArguments[index];
+  if (value === undefined) throw new Error(\`Missing positional argument: ${"${name}"}\`);
+  return value;
+}
 
 export async function executeGeneratedCommand(
   client: Underwriter,
   commandName: string,
+  positionalArguments: readonly string[],
   input: unknown,
 ): Promise<unknown> {
   switch (commandName) {
@@ -156,23 +207,60 @@ ${cases}
 `;
 }
 
+function operationInputSchema(contract: ContractModel, operation: OperationModel): object {
+  if (operation.request !== undefined && operation.pathParameters.length === 0) {
+    return schemaToJsonSchema(contract, operation.request.schema);
+  }
+  if (operation.request !== undefined) {
+    throw new Error("Combined path and request inputs are not supported yet");
+  }
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: Object.fromEntries(
+      operation.pathParameters.map((parameter) => [
+        parameter.name,
+        schemaToJsonSchema(contract, parameter.type),
+      ]),
+    ),
+    required: operation.pathParameters.map((parameter) => parameter.name),
+  };
+}
+
 function renderMcp(contract: ContractModel): string {
   const definitions = contract.operations.map((operation) => ({
     name: operation.mcpTool,
     description: operation.description,
-    inputSchema: schemaToJsonSchema(contract, operation.request.schema),
+    inputSchema: operationInputSchema(contract, operation),
     outputSchema: schemaToJsonSchema(contract, operation.success.data),
   }));
   const cases = contract.operations
-    .map(
-      (operation) => `    case ${JSON.stringify(operation.mcpTool)}:
-      return client.${operation.sdkMethod}(input as ${renderType(operation.request.schema)});`,
-    )
+    .map((operation) => {
+      const pathInputType = `{ ${operation.pathParameters
+        .map((parameter) => `${JSON.stringify(parameter.name)}: ${renderType(parameter.type)}`)
+        .join("; ")} }`;
+      const arguments_ = [
+        ...operation.pathParameters.map(
+          (parameter) => `(input as ${pathInputType})[${JSON.stringify(parameter.name)}]`,
+        ),
+        ...(operation.request === undefined
+          ? []
+          : [`input as ${renderType(operation.request.schema)}`]),
+      ];
+      return `    case ${JSON.stringify(operation.mcpTool)}:
+      return client.${operation.sdkMethod}(${arguments_.join(", ")});`;
+    })
     .join("\n");
-  const importedTypes = [...new Set(contract.operations.map((operation) => renderType(operation.request.schema)))];
+  const importedTypes = [
+    ...new Set(
+      contract.operations.flatMap((operation) =>
+        operation.request?.schema.kind === "reference" ? [operation.request.schema.name] : [],
+      ),
+    ),
+  ];
   return `// ${sourceHeader}
 
-import { Underwriter, type ${importedTypes.join(", type ")} } from "@kita-lab/sdk";
+import { Underwriter${importedTypes.map((name) => `, type ${name}`).join("")} } from "@kita-lab/sdk";
 
 export const toolDefinitions = ${JSON.stringify(definitions, null, 2)} as const;
 
@@ -200,12 +288,19 @@ ${operation.description}
 | Surface | Generated interface |
 | --- | --- |
 | HTTP | \`${operation.method} ${operation.path}\` → \`${operation.success.status}\` |
-| SDK | \`underwriter.${operation.sdkMethod}(input)\` |
-| CLI | \`kita-underwriter ${operation.cliCommand} [--input <path>]\` |
+| SDK | \`underwriter.${operation.sdkMethod}(${[
+        ...operation.pathParameters.map((parameter) => parameter.name),
+        ...(operation.request === undefined ? [] : ["input"]),
+      ].join(", ")})\` |
+| CLI | \`kita-underwriter ${operation.cliCommand}${operation.pathParameters
+        .map((parameter) => ` <${parameter.name}>`)
+        .join("")}${operation.request === undefined ? "" : " [--input <path>]"}\` |
 | MCP | \`${operation.mcpTool}\` |
 
 - Authentication: HTTP bearer credential supplied by adapter configuration.
-- Request media type: \`${operation.request.mediaType}\`.
+- Request media type: ${
+        operation.request === undefined ? "none." : `\`${operation.request.mediaType}\`.`
+      }
 - Consumer result: unwrapped \`${renderType(operation.success.data)}\`.
 - Declared errors: ${operation.errors.map((error) => `\`${error.status}\``).join(", ")}.
 `,

@@ -16,11 +16,11 @@ async function readStandardInput(): Promise<string> {
 }
 
 function inputPath(arguments_: readonly string[]): string | undefined {
-  const inputIndex = arguments_.indexOf("--input");
-  if (inputIndex === -1) return undefined;
-  const path = arguments_[inputIndex + 1];
+  if (arguments_.length === 0) return undefined;
+  if (arguments_[0] !== "--input") throw new Error("Unexpected command arguments");
+  const path = arguments_[1];
   if (path === undefined) throw new Error("--input requires a file path");
-  if (arguments_.length !== 3) throw new Error("Unexpected command arguments");
+  if (arguments_.length !== 2) throw new Error("Unexpected command arguments");
   return path;
 }
 
@@ -34,15 +34,28 @@ export async function runCli(arguments_: readonly string[] = process.argv.slice(
     if (apiKey === undefined || apiKey.length === 0) {
       throw new Error("KITA_API_KEY is required");
     }
-    const path = inputPath(arguments_);
-    if (path === undefined && arguments_.length !== 1) throw new Error("Unexpected command arguments");
-    const source = path === undefined ? await readStandardInput() : await readFile(path, "utf8");
-    const input: unknown = JSON.parse(source);
+    const definition = commandDefinitions.find((item) => item.name === command);
+    if (definition === undefined) throw new Error(`Unknown command: ${command}`);
+    const commandArguments = arguments_.slice(1);
+    let positionalArguments: readonly string[];
+    let input: unknown;
+    if (definition.input === null) {
+      if (commandArguments.length !== definition.positional.length) {
+        throw new Error(`Expected ${definition.positional.length} positional arguments`);
+      }
+      positionalArguments = commandArguments;
+      input = undefined;
+    } else {
+      const path = inputPath(commandArguments);
+      const source = path === undefined ? await readStandardInput() : await readFile(path, "utf8");
+      positionalArguments = [];
+      input = JSON.parse(source);
+    }
     const client = new Underwriter({
       apiKey,
       ...(process.env.KITA_API_BASE === undefined ? {} : { baseUrl: process.env.KITA_API_BASE }),
     });
-    const result = await executeGeneratedCommand(client, command, input);
+    const result = await executeGeneratedCommand(client, command, positionalArguments, input);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return 0;
   } catch (error) {

@@ -12,7 +12,7 @@ import {
   StdioClientTransport,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { Underwriter } from "../packages/sdk/src/index.js";
+import { Underwriter, UnderwriterError } from "../packages/sdk/src/index.js";
 
 const apiKey = "ticket-02-e2e-key";
 let mock: ChildProcess;
@@ -73,7 +73,7 @@ afterAll(async () => {
   }
 });
 
-describe("generated create-application interfaces", () => {
+describe("generated application interfaces", () => {
   test("the generated SDK creates and unwraps an application through HTTP", async () => {
     const application = await new Underwriter({ apiKey, baseUrl }).createApplication({
       borrowerName: "SDK Borrower",
@@ -82,6 +82,24 @@ describe("generated create-application interfaces", () => {
     expect(application.borrowerName).toBe("SDK Borrower");
     expect(application.status).toBe("created");
     expect(application.id).toStartWith("app_");
+  });
+
+  test("the generated SDK retrieves applications and exposes normalized HTTP errors", async () => {
+    const client = new Underwriter({ apiKey, baseUrl });
+    const created = await client.createApplication({ borrowerName: "SDK Read Borrower" });
+
+    await expect(client.getApplication(created.id)).resolves.toEqual(created);
+
+    try {
+      await client.getApplication("app_missing");
+      throw new Error("Expected getApplication to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(UnderwriterError);
+      expect(error).toMatchObject({
+        status: 404,
+        body: { code: "not_found", message: "Application not found" },
+      });
+    }
   });
 
   test("the generated CLI accepts stdin and emits only the unwrapped JSON value", async () => {
@@ -134,6 +152,50 @@ describe("generated create-application interfaces", () => {
     }
   });
 
+  test("the generated CLI retrieves by positional identifier and emits HTTP failures", async () => {
+    const created = await new Underwriter({ apiKey, baseUrl }).createApplication({
+      borrowerName: "CLI Read Borrower",
+    });
+    const success = spawn(
+      "node",
+      ["packages/cli/dist/index.js", "get-application", created.id],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+      },
+    );
+    const [stdout, stderr, [code]] = (await Promise.all([
+      new Response(success.stdout as never).text(),
+      new Response(success.stderr as never).text(),
+      once(success, "exit"),
+    ])) as [string, string, [number]];
+
+    expect(code).toBe(0);
+    expect(stderr).toBe("");
+    expect(JSON.parse(stdout)).toEqual(created);
+
+    const missing = spawn(
+      "node",
+      ["packages/cli/dist/index.js", "get-application", "app_missing"],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+      },
+    );
+    const [missingStdout, missingStderr, [missingCode]] = (await Promise.all([
+      new Response(missing.stdout as never).text(),
+      new Response(missing.stderr as never).text(),
+      once(missing, "exit"),
+    ])) as [string, string, [number]];
+
+    expect(missingCode).toBe(1);
+    expect(missingStdout).toBe("");
+    expect(JSON.parse(missingStderr)).toEqual({
+      code: "not_found",
+      message: "Application not found",
+    });
+  });
+
   test("the generated MCP tool validates input and returns structured domain data", async () => {
     const client = new Client({ name: "ticket-02-test", version: "0.0.0" });
     const transport = new StdioClientTransport({
@@ -149,7 +211,7 @@ describe("generated create-application interfaces", () => {
     await client.connect(transport);
 
     const tools = await client.listTools();
-    expect(tools.tools).toHaveLength(1);
+    expect(tools.tools).toHaveLength(2);
     expect(tools.tools[0]).toMatchObject({
       name: "create_application",
       inputSchema: {
@@ -177,6 +239,26 @@ describe("generated create-application interfaces", () => {
       borrowerName: "MCP Borrower",
       status: "created",
     });
+
+    const created = result.structuredContent as { id: string };
+    const retrieved = await client.callTool({
+      name: "get_application",
+      arguments: { id: created.id },
+    });
+    expect(retrieved.isError).not.toBe(true);
+    expect(retrieved.structuredContent).toEqual(result.structuredContent);
+
+    const missing = await client.callTool({
+      name: "get_application",
+      arguments: { id: "app_missing" },
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.content).toEqual([
+      {
+        type: "text",
+        text: JSON.stringify({ code: "not_found", message: "Application not found" }),
+      },
+    ]);
 
     await client.close();
   });

@@ -8,7 +8,7 @@ async function goldenContract(): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile("contracts/golden.openapi.json", "utf8")) as Record<string, unknown>;
 }
 
-describe("the supported create-application contract", () => {
+describe("the supported application contract", () => {
   test("normalizes every consumer fact once", async () => {
     const model = compileOpenApi(await goldenContract());
 
@@ -19,6 +19,7 @@ describe("the supported create-application contract", () => {
         path: "/api/v1/applications",
         description: "Creates an application for a named borrower.",
         tag: "Applications",
+        pathParameters: [],
         request: {
           mediaType: "application/json",
           schema: { kind: "reference", name: "ApplicationCreateRequest" },
@@ -35,6 +36,32 @@ describe("the supported create-application contract", () => {
         sdkMethod: "createApplication",
         cliCommand: "create-application",
         mcpTool: "create_application",
+      },
+      {
+        operationId: "getApplication",
+        method: "GET",
+        path: "/api/v1/applications/{id}",
+        description: "Retrieves an application by identifier.",
+        tag: "Applications",
+        pathParameters: [
+          {
+            name: "id",
+            type: { kind: "string", minLength: 1 },
+          },
+        ],
+        success: {
+          status: 200,
+          envelope: "ApplicationEnvelope",
+          data: { kind: "reference", name: "Application" },
+        },
+        errors: [
+          { status: 401, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 404, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 422, schema: { kind: "reference", name: "ErrorResponse" } },
+        ],
+        sdkMethod: "getApplication",
+        cliCommand: "get-application",
+        mcpTool: "get_application",
       },
     ]);
     expect(model.schemas.find((schema) => schema.name === "ApplicationStatus")?.type).toEqual({

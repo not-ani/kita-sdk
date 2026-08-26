@@ -4,8 +4,12 @@ const underwriter = new Underwriter({ apiKey: "explicit" });
 const created: Promise<Application> = underwriter.createApplication({
   borrowerName: "Northstar Coffee",
 });
+const retrieved: Promise<Application> = underwriter.getApplication("app_123", {
+  signal: new AbortController().signal,
+});
 
 void created;
+void retrieved;
 
 // @ts-expect-error The API key is explicit and required.
 new Underwriter({});
@@ -15,3 +19,15 @@ underwriter.createApplication({});
 
 // @ts-expect-error JSON uses borrowerName rather than Python's internal snake_case name.
 underwriter.createApplication({ borrower_name: "Northstar Coffee" });
+
+// @ts-expect-error The application identifier is required.
+underwriter.getApplication();
+
+// @ts-expect-error Application identifiers are strings.
+underwriter.getApplication(123);
+
+// @ts-expect-error Reads do not accept a request body.
+underwriter.getApplication("app_123", { borrowerName: "Northstar Coffee" });
+
+// @ts-expect-error Request options only expose cancellation.
+underwriter.getApplication("app_123", { timeout: 1000 });

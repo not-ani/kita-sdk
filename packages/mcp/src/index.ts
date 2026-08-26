@@ -12,7 +12,7 @@ import { Ajv, type ValidateFunction } from "ajv";
 import { executeGeneratedTool, toolDefinitions } from "./generated.js";
 
 function errorMessage(error: unknown): string {
-  if (error instanceof UnderwriterError) return error.body.message;
+  if (error instanceof UnderwriterError) return JSON.stringify(error.body);
   return error instanceof Error ? error.message : "Unknown MCP tool error";
 }
 

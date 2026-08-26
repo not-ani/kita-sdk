@@ -31,13 +31,19 @@ export interface SchemaModel {
   type: TypeModel;
 }
 
+export interface PathParameterModel {
+  name: string;
+  type: TypeModel;
+}
+
 export interface OperationModel {
   operationId: string;
-  method: "POST";
+  method: "GET" | "POST";
   path: string;
   description: string;
   tag: string;
-  request: { mediaType: "application/json"; schema: TypeModel };
+  pathParameters: readonly PathParameterModel[];
+  request?: { mediaType: "application/json"; schema: TypeModel };
   success: { status: number; envelope: string; data: TypeModel };
   errors: readonly { status: number; schema: TypeModel }[];
   sdkMethod: string;
@@ -259,14 +265,27 @@ export function compileOpenApi(value: unknown): ContractModel {
   for (const path of Object.keys(paths).sort()) {
     const pathItem = objectAt(paths[path], `/paths/${path}`);
     for (const method of Object.keys(pathItem).sort()) {
-      if (method !== "post") {
-        throw new ContractError("UNSUPPORTED_METHOD", `/paths/${path}/${method}`, "Only POST is supported");
+      if (method !== "get" && method !== "post") {
+        throw new ContractError(
+          "UNSUPPORTED_METHOD",
+          `/paths/${path}/${method}`,
+          "Only GET and POST are supported",
+        );
       }
       const pointer = `/paths/${path}/${method}`;
       const operation = objectAt(pathItem[method], pointer);
       assertKnownKeys(
         operation,
-        ["description", "operationId", "requestBody", "responses", "security", "summary", "tags"],
+        [
+          "description",
+          "operationId",
+          "parameters",
+          "requestBody",
+          "responses",
+          "security",
+          "summary",
+          "tags",
+        ],
         pointer,
       );
       const operationId = stringAt(operation.operationId, `${pointer}/operationId`);
@@ -292,33 +311,97 @@ export function compileOpenApi(value: unknown): ContractModel {
         throw new ContractError("AMBIGUOUS_AUTH", `${pointer}/security`, "Expected KitaBearer only");
       }
 
-      const requestBody = objectAt(operation.requestBody, `${pointer}/requestBody`);
-      assertKnownKeys(requestBody, ["content", "required"], `${pointer}/requestBody`);
-      if (requestBody.required !== true) {
-        throw new ContractError("OPTIONAL_REQUEST_BODY", `${pointer}/requestBody/required`, "Expected true");
+      const parameterValues = operation.parameters ?? [];
+      if (!Array.isArray(parameterValues)) {
+        throw new ContractError("INVALID_PARAMETERS", `${pointer}/parameters`, "Expected an array");
       }
-      const requestContent = objectAt(requestBody.content, `${pointer}/requestBody/content`);
-      if (Object.keys(requestContent).join() !== "application/json") {
+      const pathParameterNames = [...path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]);
+      const pathParameters = parameterValues.map((value, index): PathParameterModel => {
+        const parameterPointer = `${pointer}/parameters/${index}`;
+        const parameter = objectAt(value, parameterPointer);
+        assertKnownKeys(
+          parameter,
+          ["description", "in", "name", "required", "schema"],
+          parameterPointer,
+        );
+        if (parameter.in !== "path") {
+          throw new ContractError(
+            "UNSUPPORTED_PARAMETER_LOCATION",
+            `${parameterPointer}/in`,
+            "Only path parameters are supported",
+          );
+        }
+        const name = stringAt(parameter.name, `${parameterPointer}/name`);
+        if (parameter.required !== true) {
+          throw new ContractError(
+            "OPTIONAL_PATH_PARAMETER",
+            `${parameterPointer}/required`,
+            "Path parameters must be required",
+          );
+        }
+        if (!pathParameterNames.includes(name)) {
+          throw new ContractError(
+            "EXTRA_PATH_PARAMETER",
+            parameterPointer,
+            `${name} is not present in the path template`,
+          );
+        }
+        const type = compileType(document, parameter.schema, `${parameterPointer}/schema`);
+        if (type.kind !== "string") {
+          throw new ContractError(
+            "UNSUPPORTED_PATH_PARAMETER",
+            `${parameterPointer}/schema`,
+            "Only string path parameters are supported",
+          );
+        }
+        return { name, type };
+      });
+      if (new Set(pathParameters.map((parameter) => parameter.name)).size !== pathParameters.length) {
         throw new ContractError(
-          "UNSUPPORTED_REQUEST_MEDIA_TYPE",
-          `${pointer}/requestBody/content`,
-          "Expected exactly application/json",
+          "DUPLICATE_PATH_PARAMETER",
+          `${pointer}/parameters`,
+          "Path parameter names must be unique",
         );
       }
-      const requestMedia = objectAt(
-        requestContent["application/json"],
-        `${pointer}/requestBody/content/application~1json`,
+      const missingPathParameter = pathParameterNames.find(
+        (name) => !pathParameters.some((parameter) => parameter.name === name),
       );
-      assertKnownKeys(requestMedia, ["schema"], `${pointer}/requestBody/content/application~1json`);
-      const requestSchema = compileType(
-        document,
-        requestMedia.schema,
-        `${pointer}/requestBody/content/application~1json/schema`,
-      );
-      expectReference(
-        requestSchema,
-        `${pointer}/requestBody/content/application~1json/schema`,
-      );
+      if (missingPathParameter !== undefined) {
+        throw new ContractError(
+          "MISSING_PATH_PARAMETER",
+          `${pointer}/parameters`,
+          `${missingPathParameter} is not declared`,
+        );
+      }
+
+      let request: { mediaType: "application/json"; schema: TypeModel } | undefined;
+      if (operation.requestBody !== undefined) {
+        const requestBody = objectAt(operation.requestBody, `${pointer}/requestBody`);
+        assertKnownKeys(requestBody, ["content", "required"], `${pointer}/requestBody`);
+        if (requestBody.required !== true) {
+          throw new ContractError("OPTIONAL_REQUEST_BODY", `${pointer}/requestBody/required`, "Expected true");
+        }
+        const requestContent = objectAt(requestBody.content, `${pointer}/requestBody/content`);
+        if (Object.keys(requestContent).join() !== "application/json") {
+          throw new ContractError(
+            "UNSUPPORTED_REQUEST_MEDIA_TYPE",
+            `${pointer}/requestBody/content`,
+            "Expected exactly application/json",
+          );
+        }
+        const requestMedia = objectAt(
+          requestContent["application/json"],
+          `${pointer}/requestBody/content/application~1json`,
+        );
+        assertKnownKeys(requestMedia, ["schema"], `${pointer}/requestBody/content/application~1json`);
+        const requestSchema = compileType(
+          document,
+          requestMedia.schema,
+          `${pointer}/requestBody/content/application~1json/schema`,
+        );
+        expectReference(requestSchema, `${pointer}/requestBody/content/application~1json/schema`);
+        request = { mediaType: "application/json", schema: requestSchema };
+      }
 
       const responses = objectAt(operation.responses, `${pointer}/responses`);
       const successCodes = Object.keys(responses).filter((code) => /^2\d\d$/.test(code));
@@ -421,11 +504,12 @@ export function compileOpenApi(value: unknown): ContractModel {
 
       operations.push({
         operationId,
-        method: "POST",
+        method: method.toUpperCase() as "GET" | "POST",
         path,
         description,
         tag,
-        request: { mediaType: "application/json", schema: requestSchema },
+        pathParameters,
+        ...(request === undefined ? {} : { request }),
         success: { status: Number(successCode), envelope: envelopeName, data: dataProperty.type },
         errors,
         sdkMethod: operationId,
