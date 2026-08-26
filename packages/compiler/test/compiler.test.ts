@@ -352,6 +352,45 @@ describe("the supported contract", () => {
       );
       expect(contents.endsWith("\n")).toBe(true);
     }
+    expect([...first.keys()]).toEqual([
+      "packages/sdk/src/generated.ts",
+      "packages/cli/src/generated.ts",
+      "packages/mcp/src/generated.ts",
+      "generated/reference/operations.md",
+      "generated/reference/sdk.md",
+      "generated/reference/cli.md",
+      "generated/reference/mcp.md",
+    ]);
+    for (const path of [
+      "generated/reference/operations.md",
+      "generated/reference/sdk.md",
+      "generated/reference/cli.md",
+      "generated/reference/mcp.md",
+    ]) {
+      const reference = first.get(path);
+      expect(reference).toBeDefined();
+      for (const operation of model.operations) {
+        const surfaceName =
+          path.endsWith("sdk.md")
+            ? operation.sdkMethod
+            : path.endsWith("cli.md")
+              ? operation.cliCommand
+              : path.endsWith("mcp.md")
+                ? operation.mcpTool
+                : operation.operationId;
+        expect(reference).toContain(surfaceName);
+      }
+    }
+    expect(first.get("generated/reference/operations.md")).toContain("## Component schemas");
+    expect(first.get("generated/reference/operations.md")).toContain("`KitaBearer` HTTP bearer");
+    expect(first.get("generated/reference/sdk.md")).toContain("options?: RequestOptions");
+    expect(first.get("generated/reference/sdk.md")).toContain("throws `UnderwriterError`");
+    expect(first.get("generated/reference/cli.md")).toContain("`KITA_API_KEY`");
+    expect(first.get("generated/reference/cli.md")).toContain("standard input");
+    expect(first.get("generated/reference/cli.md")).toContain("standard error and exit nonzero");
+    expect(first.get("generated/reference/mcp.md")).toContain("local stdio transport only");
+    expect(first.get("generated/reference/mcp.md")).toContain("canonical padded base64");
+    expect(first.get("generated/reference/mcp.md")).toContain("`structuredContent`");
   });
 
   test("rejects unresolved references with an exact contract location", async () => {

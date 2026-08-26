@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > This is an unofficial, independent demonstration project. It is not a Kita product, is not endorsed by Kita, and must not be treated as an authoritative Kita API or SDK.
 
-This lab explores how a small reviewed HTTP contract can drive a TypeScript SDK, CLI, MCP server, and reference documentation. The reconstructed public contract and the research findings that informed the project remain available under [`docs/`](docs/); they are evidence and compatibility fixtures, not private or authoritative Kita specifications.
+This lab explores how a small reviewed HTTP contract can drive a TypeScript SDK, CLI, MCP server, and synchronized reference documentation. It demonstrates a design approach against a local mock; it does not reproduce or make claims about Kita's private system.
 
 ## Prerequisites
 
@@ -28,7 +28,7 @@ From the repository root:
 bun run verify
 ```
 
-The gate restores both locked environments, tests and drift-checks the mock contract, checks generated artifacts, builds and type-checks the packages, and exercises the SDK, CLI, and MCP tracer bullet through HTTP.
+The gate restores both locked environments, tests and drift-checks the mock contract, checks generated artifacts, builds and type-checks the packages and handwritten TypeScript example, and exercises the SDK, CLI, and MCP surfaces through HTTP.
 
 ## Workspace
 
@@ -38,7 +38,20 @@ The gate restores both locked environments, tests and drift-checks the mock cont
 - `packages/cli` — generated JSON-oriented CLI
 - `packages/mcp` — generated stdio MCP server
 
-The deliberate lab wire decisions are recorded in [`docs/contract-conventions.md`](docs/contract-conventions.md). The exact accepted compiler surface is documented in [`docs/compiler-supported-subset.md`](docs/compiler-supported-subset.md), with committed [JSON](generated/reference/reconstructed-compatibility.json) and [Markdown](generated/reference/reconstructed-compatibility.md) compatibility evidence for the public reconstruction.
+## Read and try
+
+The compiler is the deep module; the SDK, CLI, and MCP server are deliberately thin adapters. The [architecture guide](docs/architecture.md) explains the ownership boundary. Generated facts stay synchronized through the normalized operation model:
+
+- [HTTP operations and schemas](generated/reference/operations.md)
+- [SDK methods](generated/reference/sdk.md)
+- [CLI commands](generated/reference/cli.md)
+- [MCP tools](generated/reference/mcp.md)
+
+Handwritten examples show a [Next.js server route](examples/nextjs/README.md), a [complete CLI journey](examples/cli/README.md), and [local stdio MCP configuration and calls](examples/mcp/README.md). Each host explicitly supplies its credential; credentials are never SDK-loaded or exposed as CLI/MCP operation arguments.
+
+## Evidence, not endorsement
+
+The [provenance and deviations guide](docs/provenance.md) distinguishes the golden demonstration contract from the reconstructed public-evidence fixture and records the behavior this lab deliberately invents or narrows. The exact accepted compiler surface is documented in [`docs/compiler-supported-subset.md`](docs/compiler-supported-subset.md), with committed [JSON](generated/reference/reconstructed-compatibility.json) and [Markdown](generated/reference/reconstructed-compatibility.md) compatibility evidence. None of these artifacts imply Kita endorsement or authoritative production-contract fidelity.
 
 ## License
 
