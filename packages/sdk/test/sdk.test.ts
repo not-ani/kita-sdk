@@ -218,3 +218,28 @@ test("assessment methods make exactly one request and never poll", async () => {
     },
   });
 });
+
+test("getCreditPicture makes one request and unwraps the typed picture", async () => {
+  const requests: string[] = [];
+  const picture = {
+    applicationId: "app/generated",
+    annualRevenue: 1_250_000,
+    ebitda: 250_000,
+    totalDebt: 400_000,
+    debtServiceCoverageRatio: 1.75,
+    riskRating: "medium",
+  } as const;
+  const client = new Underwriter({
+    apiKey: "explicit-test-key",
+    baseUrl: "https://mock.example",
+    fetch: async (input) => {
+      requests.push(String(input));
+      return Response.json({ data: picture });
+    },
+  });
+
+  await expect(client.getCreditPicture("app/generated")).resolves.toEqual(picture);
+  expect(requests).toEqual([
+    "https://mock.example/api/v1/applications/app%2Fgenerated/credit",
+  ]);
+});

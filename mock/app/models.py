@@ -36,6 +36,12 @@ class OperationStatus(StrEnum):
     SUCCEEDED = "succeeded"
 
 
+class RiskRating(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
 class ApplicationCreateRequest(WireModel):
     borrower_name: str = Field(min_length=1)
 
@@ -78,6 +84,19 @@ class Operation(WireModel):
 
 class OperationEnvelope(WireModel):
     data: Operation
+
+
+class CreditPicture(WireModel):
+    application_id: str
+    annual_revenue: float
+    ebitda: float
+    total_debt: float
+    debt_service_coverage_ratio: float
+    risk_rating: RiskRating
+
+
+class CreditPictureEnvelope(WireModel):
+    data: CreditPicture
 
 
 class ErrorResponse(WireModel):

@@ -14,6 +14,8 @@ from .models import (
     ApplicationCreateRequest,
     ApplicationEnvelope,
     ApplicationStatus,
+    CreditPicture,
+    CreditPictureEnvelope,
     Document,
     DocumentEnvelope,
     DocumentStatus,
@@ -23,6 +25,7 @@ from .models import (
     OperationEnvelope,
     OperationKind,
     OperationStatus,
+    RiskRating,
 )
 
 
@@ -94,6 +97,19 @@ class InMemoryStore:
                 "completion_at": stored.ready_at,
             }
         )
+
+    def assessment_succeeded(self, application_id: str) -> bool:
+        for stored in self.operations.values():
+            operation = stored.operation
+            observed = self.read_operation(operation.id)
+            if (
+                operation.application_id == application_id
+                and operation.kind == OperationKind.ASSESSMENT
+                and observed is not None
+                and observed.status == OperationStatus.SUCCEEDED
+            ):
+                return True
+        return False
 
 
 app.state.store = InMemoryStore()
@@ -325,3 +341,55 @@ async def get_operation(
     if operation is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Operation not found")
     return OperationEnvelope(data=operation)
+
+
+@app.get(
+    "/api/v1/applications/{id}/credit",
+    operation_id="getCreditPicture",
+    tags=["Assessments"],
+    summary="Get the completed credit picture",
+    description="Retrieves the deterministic credit picture after assessment succeeds.",
+    response_model=CreditPictureEnvelope,
+    response_model_by_alias=True,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "The bearer credential is missing or invalid.",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "The application does not exist.",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "The application assessment has not succeeded.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "The application identifier is invalid.",
+        },
+    },
+)
+async def get_credit_picture(
+    id: Annotated[str, Path(min_length=1)],
+    _authenticated: Annotated[None, Depends(require_api_key)],
+    store: Annotated[InMemoryStore, Depends(get_store)],
+) -> CreditPictureEnvelope:
+    if id not in store.applications:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
+    if not store.assessment_succeeded(id):
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            "not_ready",
+            "Credit picture is not ready",
+        )
+    return CreditPictureEnvelope(
+        data=CreditPicture(
+            application_id=id,
+            annual_revenue=1_250_000,
+            ebitda=250_000,
+            total_debt=400_000,
+            debt_service_coverage_ratio=1.75,
+            risk_rating=RiskRating.MEDIUM,
+        )
+    )

@@ -17,6 +17,19 @@ export interface ApplicationEnvelope {
 
 export type ApplicationStatus = "created";
 
+export interface CreditPicture {
+  "annualRevenue": number;
+  "applicationId": string;
+  "debtServiceCoverageRatio": number;
+  "ebitda": number;
+  "riskRating": RiskRating;
+  "totalDebt": number;
+}
+
+export interface CreditPictureEnvelope {
+  "data": CreditPicture;
+}
+
 export interface Document {
   "applicationId": string;
   "contentType": string;
@@ -56,6 +69,8 @@ export interface OperationEnvelope {
 export type OperationKind = "assessment" | "memo";
 
 export type OperationStatus = "pending" | "succeeded";
+
+export type RiskRating = "high" | "low" | "medium";
 
 export interface FileInput {
   data: Blob;
@@ -120,6 +135,16 @@ export class Underwriter {
     return this.request<OperationEnvelope>(
       "POST",
       `/api/v1/applications/${encodeURIComponent(id)}/assessment/run`,
+      undefined, {},
+      options,
+    ).then((envelope) => envelope.data);
+  }
+
+  /** Retrieves the deterministic credit picture after assessment succeeds. */
+  async getCreditPicture(id: string, options: RequestOptions = {}): Promise<CreditPicture> {
+    return this.request<CreditPictureEnvelope>(
+      "GET",
+      `/api/v1/applications/${encodeURIComponent(id)}/credit`,
       undefined, {},
       options,
     ).then((envelope) => envelope.data);

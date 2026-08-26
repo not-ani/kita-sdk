@@ -29,6 +29,15 @@ export const commandDefinitions = [
     "input": null
   },
   {
+    "name": "get-credit-picture",
+    "operationId": "getCreditPicture",
+    "description": "Retrieves the deterministic credit picture after assessment succeeds.",
+    "pathParameters": [
+      "id"
+    ],
+    "input": null
+  },
+  {
     "name": "upload-document",
     "operationId": "uploadDocument",
     "description": "Attaches one financial document to an existing application.",
@@ -71,6 +80,8 @@ export async function executeGeneratedCommand(
       return client.getApplication(positionalArgument(positionalArguments, 0, "id"));
     case "start-assessment":
       return client.startAssessment(positionalArgument(positionalArguments, 0, "id"));
+    case "get-credit-picture":
+      return client.getCreditPicture(positionalArgument(positionalArguments, 0, "id"));
     case "upload-document":
       return client.uploadDocument(positionalArgument(positionalArguments, 0, "id"), input as FileInput);
     case "get-operation":

@@ -52,6 +52,22 @@ Starts a durable assessment for an application with an uploaded document.
 - Consumer result: unwrapped `Operation`.
 - Declared errors: `401`, `404`, `409`, `422`.
 
+## `getCreditPicture`
+
+Retrieves the deterministic credit picture after assessment succeeds.
+
+| Surface | Generated interface |
+| --- | --- |
+| HTTP | `GET /api/v1/applications/{id}/credit` → `200` |
+| SDK | `underwriter.getCreditPicture(id)` |
+| CLI | `kita-underwriter get-credit-picture <id>` |
+| MCP | `get_credit_picture` |
+
+- Authentication: HTTP bearer credential supplied by adapter configuration.
+- Request media type: none.
+- Consumer result: unwrapped `CreditPicture`.
+- Declared errors: `401`, `404`, `409`, `422`.
+
 ## `uploadDocument`
 
 Attaches one financial document to an existing application.
