@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -7,16 +7,79 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-  getDefaultEnvironment,
-  StdioClientTransport,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import { Underwriter, UnderwriterError } from "../packages/sdk/src/index.js";
 
 const apiKey = "ticket-02-e2e-key";
-let mock: ChildProcess;
+let mock: ChildProcess | undefined;
 let baseUrl: string;
+const openMcpClients = new Set<Client>();
+
+function childEnvironment(overrides: Record<string, string>): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const name of [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "WINDIR",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+  ]) {
+    const value = process.env[name];
+    if (value !== undefined) environment[name] = value;
+  }
+  return { ...environment, ...overrides };
+}
+
+function waitForExit(child: ChildProcess, timeout: number): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      child.off("exit", handleExit);
+      resolve(false);
+    }, timeout);
+    const handleExit = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    child.once("exit", handleExit);
+  });
+}
+
+async function stopMock(): Promise<void> {
+  const child = mock;
+  mock = undefined;
+  if (
+    child === undefined ||
+    child.pid === undefined ||
+    child.exitCode !== null ||
+    child.signalCode !== null
+  ) {
+    return;
+  }
+  const gracefulExit = waitForExit(child, 2_000);
+  child.kill("SIGTERM");
+  if (await gracefulExit) return;
+  const forcedExit = waitForExit(child, 2_000);
+  child.kill("SIGKILL");
+  if (!(await forcedExit)) throw new Error("Mock server did not shut down");
+}
+
+function trackedMcpClient(name: string): Client {
+  const client = new Client({ name, version: "0.0.0" });
+  openMcpClients.add(client);
+  return client;
+}
+
+async function closeMcpClient(client: Client): Promise<void> {
+  openMcpClients.delete(client);
+  await client.close();
+}
 
 async function availablePort(): Promise<number> {
   const server = createServer();
@@ -31,7 +94,7 @@ async function availablePort(): Promise<number> {
 beforeAll(async () => {
   const port = await availablePort();
   baseUrl = `http://127.0.0.1:${port}`;
-  mock = spawn(
+  const child = spawn(
     "uv",
     [
       "run",
@@ -49,29 +112,47 @@ beforeAll(async () => {
     ],
     {
       stdio: ["ignore", "ignore", "pipe"],
-      env: { ...process.env, KITA_MOCK_API_KEY: apiKey },
+      env: childEnvironment({ KITA_MOCK_API_KEY: apiKey }),
     },
   );
+  mock = child;
+  let stderr = "";
+  child.stderr?.setEncoding("utf8");
+  child.stderr?.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
 
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    if (mock.exitCode !== null) throw new Error("Mock server exited before becoming ready");
-    try {
-      const response = await fetch(`${baseUrl}/openapi.json`);
-      if (response.ok) return;
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.once("spawn", resolve);
+      child.once("error", reject);
+    });
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error("Mock server exited before becoming ready");
+      }
+      try {
+        const response = await fetch(`${baseUrl}/openapi.json`);
+        if (response.ok) return;
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error("Mock server did not become ready");
+  } catch (error) {
+    await stopMock();
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${stderr}`);
   }
-  throw new Error("Mock server did not become ready");
 }, 15_000);
 
-afterAll(async () => {
-  if (mock.exitCode === null) {
-    const exited = once(mock, "exit");
-    mock.kill("SIGTERM");
-    await exited;
+afterEach(async () => {
+  for (const client of openMcpClients) {
+    await client.close().catch(() => undefined);
   }
+  openMcpClients.clear();
 });
+
+afterAll(stopMock);
 
 async function readyApplication(client: Underwriter, borrowerName: string) {
   const application = await client.createApplication({ borrowerName });
@@ -102,7 +183,7 @@ async function completeOperation(client: Underwriter, operationId: string) {
 async function runCliCommand(arguments_: readonly string[], commandApiKey = apiKey) {
   const child = spawn("node", ["packages/cli/dist/index.js", ...arguments_], {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, KITA_API_KEY: commandApiKey, KITA_API_BASE: baseUrl },
+    env: childEnvironment({ KITA_API_KEY: commandApiKey, KITA_API_BASE: baseUrl }),
   });
   const [stdout, stderr, [code]] = (await Promise.all([
     new Response(child.stdout as never).text(),
@@ -280,7 +361,7 @@ describe("generated application interfaces", () => {
   test("the generated CLI accepts stdin and emits only the unwrapped JSON value", async () => {
     const child = spawn("node", ["packages/cli/dist/index.js", "create-application"], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+      env: childEnvironment({ KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl }),
     });
     child.stdin?.end('{"borrowerName":"CLI Borrower"}\n');
     const [stdout, stderr, [code]] = (await Promise.all([
@@ -307,7 +388,7 @@ describe("generated application interfaces", () => {
         ["packages/cli/dist/index.js", "create-application", "--input", input],
         {
           stdio: ["ignore", "pipe", "pipe"],
-          env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+          env: childEnvironment({ KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl }),
         },
       );
       const [stdout, stderr, [code]] = (await Promise.all([
@@ -336,7 +417,7 @@ describe("generated application interfaces", () => {
       ["packages/cli/dist/index.js", "get-application", created.id],
       {
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+        env: childEnvironment({ KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl }),
       },
     );
     const [stdout, stderr, [code]] = (await Promise.all([
@@ -354,7 +435,7 @@ describe("generated application interfaces", () => {
       ["packages/cli/dist/index.js", "get-application", "app_missing"],
       {
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+        env: childEnvironment({ KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl }),
       },
     );
     const [missingStdout, missingStderr, [missingCode]] = (await Promise.all([
@@ -384,7 +465,7 @@ describe("generated application interfaces", () => {
         ["packages/cli/dist/index.js", "upload-document", application.id, documentPath],
         {
           stdio: ["ignore", "pipe", "pipe"],
-          env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+          env: childEnvironment({ KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl }),
         },
       );
       const [stdout, stderr, [code]] = (await Promise.all([
@@ -412,7 +493,7 @@ describe("generated application interfaces", () => {
       ["packages/cli/dist/index.js", "upload-document", "app_missing", "/does/not/exist.pdf"],
       {
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+        env: childEnvironment({ KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl }),
       },
     );
     const [stdout, stderr, [code]] = (await Promise.all([
@@ -530,14 +611,12 @@ describe("generated application interfaces", () => {
   });
 
   test("the generated MCP tool validates input and returns structured domain data", async () => {
-    const client = new Client({ name: "ticket-02-test", version: "0.0.0" });
+    const client = trackedMcpClient("ticket-02-test");
     const transport = new StdioClientTransport({
       command: "node",
       args: ["packages/mcp/dist/index.js"],
       env: {
-        ...getDefaultEnvironment(),
-        KITA_API_KEY: apiKey,
-        KITA_API_BASE: baseUrl,
+        ...childEnvironment({ KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl }),
       },
       stderr: "pipe",
     });
@@ -832,16 +911,14 @@ describe("generated application interfaces", () => {
       },
     ]);
 
-    await client.close();
+    await closeMcpClient(client);
 
-    const unauthorizedClient = new Client({ name: "ticket-06-unauthorized", version: "0.0.0" });
+    const unauthorizedClient = trackedMcpClient("ticket-06-unauthorized");
     const unauthorizedTransport = new StdioClientTransport({
       command: "node",
       args: ["packages/mcp/dist/index.js"],
       env: {
-        ...getDefaultEnvironment(),
-        KITA_API_KEY: "invalid",
-        KITA_API_BASE: baseUrl,
+        ...childEnvironment({ KITA_API_KEY: "invalid", KITA_API_BASE: baseUrl }),
       },
       stderr: "pipe",
     });
@@ -857,6 +934,6 @@ describe("generated application interfaces", () => {
         text: JSON.stringify({ code: "unauthorized", message: "Invalid API key" }),
       },
     ]);
-    await unauthorizedClient.close();
+    await closeMcpClient(unauthorizedClient);
   });
 });

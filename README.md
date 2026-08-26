@@ -14,7 +14,7 @@ This lab explores how a small reviewed HTTP contract can drive a TypeScript SDK,
 ## Install locked dependencies
 
 ```sh
-bun install --frozen-lockfile
+bun --no-env-file install --frozen-lockfile
 uv sync --project mock --frozen
 ```
 
@@ -25,10 +25,10 @@ Copy `.env.example` to `.env` only when running local services. Its values are l
 From the repository root:
 
 ```sh
-bun run verify
+bun --no-env-file run verify
 ```
 
-The gate restores both locked environments, tests and drift-checks the mock contract, checks generated artifacts, builds and type-checks the packages and handwritten TypeScript example, and exercises the SDK, CLI, and MCP surfaces through HTTP.
+The gate restores both locked environments without loading `.env`, tests and drift-checks the mock contract, checks generated artifacts, builds and type-checks the packages and handwritten TypeScript examples, and exercises the SDK, CLI, and MCP surfaces against an isolated local mock through HTTP. It removes inherited `KITA_*` values before any verification step, so a real local credential or API base cannot participate.
 
 ## Workspace
 
