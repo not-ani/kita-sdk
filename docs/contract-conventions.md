@@ -26,3 +26,5 @@ Document upload uses exactly one required multipart field named `file`. The SDK 
 ## Compiler subset established by the tracer bullet
 
 The ticket 02 compiler accepts OpenAPI 3.1 JSON with closed JSON objects, arrays, scalar primitives, string enums and local component-schema references. Generated operations require a unique semantic `operationId`, description, tag, one `KitaBearer` security alternative, one required JSON body, exactly one JSON 2xx response with exactly one required `data` property, and explicit JSON error responses. Unsupported versions, open objects, missing references, ambiguous success responses, and ambiguous authentication fail with stable error codes and JSON pointers. Later slices extend this subset only when their golden operation needs another construct.
+
+The current complete subset and compatibility diagnostic contract are specified in [Strict compiler supported subset](compiler-supported-subset.md).

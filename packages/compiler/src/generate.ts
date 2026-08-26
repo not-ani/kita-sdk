@@ -5,8 +5,11 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  analyzeOpenApiCompatibility,
   compileOpenApi,
   compilerVersion,
+  renderCompatibilityJson,
+  renderCompatibilityMarkdown,
   schemaToJsonSchema,
   type ContractModel,
   type OperationModel,
@@ -14,6 +17,7 @@ import {
 } from "./index.js";
 
 const sourceContract = "contracts/golden.openapi.json";
+const reconstructedContract = "docs/kita-underwriter-reconstructed.openapi.yaml";
 const sourceHeader = `Generated from ${sourceContract} by @kita-lab/compiler v${compilerVersion}. Do not edit.`;
 
 function renderType(type: TypeModel): string {
@@ -456,10 +460,28 @@ export function generateArtifacts(contract: ContractModel): ReadonlyMap<string, 
   ]);
 }
 
+function parseYaml(source: string): unknown {
+  const runtime = globalThis as typeof globalThis & {
+    Bun?: { YAML?: { parse(value: string): unknown } };
+  };
+  if (runtime.Bun?.YAML === undefined) {
+    throw new Error("Compatibility generation requires Bun's YAML parser");
+  }
+  return runtime.Bun.YAML.parse(source);
+}
+
 async function main(): Promise<void> {
   const root = resolve(import.meta.dirname, "../../..");
   const contractDocument: unknown = JSON.parse(await readFile(resolve(root, sourceContract), "utf8"));
-  const artifacts = generateArtifacts(compileOpenApi(contractDocument));
+  const reconstructedDocument = parseYaml(
+    await readFile(resolve(root, reconstructedContract), "utf8"),
+  );
+  const compatibility = analyzeOpenApiCompatibility(reconstructedDocument);
+  const artifacts = new Map([
+    ...generateArtifacts(compileOpenApi(contractDocument)),
+    ["generated/reference/reconstructed-compatibility.json", renderCompatibilityJson(compatibility)],
+    ["generated/reference/reconstructed-compatibility.md", renderCompatibilityMarkdown(compatibility)],
+  ]);
   const check = process.argv.includes("--check");
   const stale: string[] = [];
 
