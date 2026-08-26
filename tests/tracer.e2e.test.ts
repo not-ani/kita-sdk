@@ -85,13 +85,17 @@ async function readyApplication(client: Underwriter, borrowerName: string) {
 
 async function completeAssessment(client: Underwriter, applicationId: string) {
   const started = await client.startAssessment(applicationId);
+  return completeOperation(client, started.id);
+}
+
+async function completeOperation(client: Underwriter, operationId: string) {
   const deadline = Date.now() + 2_000;
-  let observed = await client.getOperation(started.id);
+  let observed = await client.getOperation(operationId);
   while (observed.status === "pending" && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 10));
-    observed = await client.getOperation(started.id);
+    observed = await client.getOperation(operationId);
   }
-  if (observed.status !== "succeeded") throw new Error("Assessment did not succeed");
+  if (observed.status !== "succeeded") throw new Error("Operation did not succeed");
   return observed;
 }
 
@@ -223,6 +227,53 @@ describe("generated application interfaces", () => {
       totalDebt: 400_000,
       debtServiceCoverageRatio: 1.75,
       riskRating: "medium",
+    });
+  });
+
+  test("the public SDK completes the full application-to-memo journey through explicit calls", async () => {
+    const client = new Underwriter({ apiKey, baseUrl });
+
+    const application = await client.createApplication({ borrowerName: "Full Journey Borrower" });
+    await expect(client.getApplication(application.id)).resolves.toEqual(application);
+
+    const document = await client.uploadDocument(application.id, {
+      data: new Blob(["full-journey-financials"]),
+      filename: "financials.txt",
+      contentType: "text/plain",
+    });
+    expect(document).toMatchObject({ applicationId: application.id, status: "uploaded" });
+
+    const assessment = await client.startAssessment(application.id);
+    expect(assessment).toMatchObject({ kind: "assessment", status: "pending" });
+    await expect(completeOperation(client, assessment.id)).resolves.toMatchObject({
+      kind: "assessment",
+      status: "succeeded",
+    });
+
+    await expect(client.getCreditPicture(application.id)).resolves.toMatchObject({
+      applicationId: application.id,
+      riskRating: "medium",
+    });
+    await expect(client.getMemo(application.id)).rejects.toMatchObject({
+      status: 409,
+      body: { code: "not_ready", message: "Credit memo is not ready" },
+    });
+
+    const generation = await client.generateMemo(application.id);
+    expect(generation).toMatchObject({ kind: "memo", status: "pending" });
+    await expect(completeOperation(client, generation.id)).resolves.toMatchObject({
+      kind: "memo",
+      status: "succeeded",
+    });
+
+    const memo = await client.getMemo(application.id);
+    expect(memo).toEqual({
+      id: `memo_${generation.id.replace(/^op_/, "")}`,
+      applicationId: application.id,
+      status: "completed",
+      summary: "Stable cash flow and moderate leverage require lender review.",
+      recommendation: "review",
+      generatedAt: expect.any(String),
     });
   });
 
@@ -439,6 +490,45 @@ describe("generated application interfaces", () => {
     });
   });
 
+  test("the generated CLI starts and retrieves a memo without hidden polling", async () => {
+    const client = new Underwriter({ apiKey, baseUrl });
+    const application = await readyApplication(client, "CLI Memo Borrower");
+    await completeAssessment(client, application.id);
+
+    const notReady = await runCliCommand(["get-memo", application.id]);
+    expect(notReady).toMatchObject({ code: 1, stdout: "" });
+    expect(JSON.parse(notReady.stderr)).toEqual({
+      code: "not_ready",
+      message: "Credit memo is not ready",
+    });
+
+    const generated = await runCliCommand(["generate-memo", application.id]);
+    expect(generated).toMatchObject({ code: 0, stderr: "" });
+    const operation = JSON.parse(generated.stdout) as { id: string; kind: string; status: string };
+    expect(operation).toMatchObject({ kind: "memo", status: "pending" });
+
+    const deadline = Date.now() + 2_000;
+    let observed: { status: string } | undefined;
+    while (Date.now() < deadline) {
+      const command = await runCliCommand(["get-operation", operation.id]);
+      expect(command).toMatchObject({ code: 0, stderr: "" });
+      observed = JSON.parse(command.stdout) as { status: string };
+      if (observed.status === "succeeded") break;
+    }
+    expect(observed?.status).toBe("succeeded");
+
+    const memo = await runCliCommand(["get-memo", application.id]);
+    expect(memo).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(memo.stdout)).toEqual({
+      id: `memo_${operation.id.replace(/^op_/, "")}`,
+      applicationId: application.id,
+      status: "completed",
+      summary: "Stable cash flow and moderate leverage require lender review.",
+      recommendation: "review",
+      generatedAt: expect.any(String),
+    });
+  });
+
   test("the generated MCP tool validates input and returns structured domain data", async () => {
     const client = new Client({ name: "ticket-02-test", version: "0.0.0" });
     const transport = new StdioClientTransport({
@@ -454,7 +544,7 @@ describe("generated application interfaces", () => {
     await client.connect(transport);
 
     const tools = await client.listTools();
-    expect(tools.tools).toHaveLength(6);
+    expect(tools.tools).toHaveLength(8);
     expect(tools.tools[0]).toMatchObject({
       name: "create_application",
       inputSchema: {
@@ -627,6 +717,91 @@ describe("generated application interfaces", () => {
       totalDebt: 400_000,
       debtServiceCoverageRatio: 1.75,
       riskRating: "medium",
+    });
+
+    const generateMemoTool = tools.tools.find((tool) => tool.name === "generate_memo");
+    expect(generateMemoTool).toMatchObject({
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", minLength: 1 } },
+      },
+    });
+    const memoTool = tools.tools.find((tool) => tool.name === "get_memo");
+    expect(memoTool).toMatchObject({
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", minLength: 1 } },
+      },
+      outputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "applicationId",
+          "generatedAt",
+          "id",
+          "recommendation",
+          "status",
+          "summary",
+        ],
+      },
+    });
+
+    const memoNotReady = await client.callTool({
+      name: "get_memo",
+      arguments: { id: created.id },
+    });
+    expect(memoNotReady.isError).toBe(true);
+    expect(memoNotReady.content).toEqual([
+      {
+        type: "text",
+        text: JSON.stringify({ code: "not_ready", message: "Credit memo is not ready" }),
+      },
+    ]);
+
+    const generatedMemo = await client.callTool({
+      name: "generate_memo",
+      arguments: { id: created.id },
+    });
+    expect(generatedMemo.isError).not.toBe(true);
+    expect(generatedMemo.structuredContent).toMatchObject({
+      applicationId: created.id,
+      kind: "memo",
+      status: "pending",
+    });
+    const memoOperationId = (generatedMemo.structuredContent as { id: string }).id;
+    let observedMemo = await client.callTool({
+      name: "get_operation",
+      arguments: { id: memoOperationId },
+    });
+    const memoDeadline = Date.now() + 2_000;
+    while (
+      (observedMemo.structuredContent as { status?: string } | undefined)?.status === "pending" &&
+      Date.now() < memoDeadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      observedMemo = await client.callTool({
+        name: "get_operation",
+        arguments: { id: memoOperationId },
+      });
+    }
+    expect(observedMemo.structuredContent).toMatchObject({ status: "succeeded" });
+
+    const memo = await client.callTool({
+      name: "get_memo",
+      arguments: { id: created.id },
+    });
+    expect(memo.isError).not.toBe(true);
+    expect(memo.structuredContent).toEqual({
+      id: `memo_${memoOperationId.replace(/^op_/, "")}`,
+      applicationId: created.id,
+      status: "completed",
+      summary: "Stable cash flow and moderate leverage require lender review.",
+      recommendation: "review",
+      generatedAt: expect.any(String),
     });
 
     const notReadyApplication = await client.callTool({

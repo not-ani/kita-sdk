@@ -136,6 +136,50 @@ describe("the supported contract", () => {
         mcpTool: "upload_document",
       },
       {
+        operationId: "getMemo",
+        method: "GET",
+        path: "/api/v1/applications/{id}/memo",
+        description: "Retrieves the deterministic credit memo after generation succeeds.",
+        tag: "Memos",
+        pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
+        success: {
+          status: 200,
+          envelope: "CreditMemoEnvelope",
+          data: { kind: "reference", name: "CreditMemo" },
+        },
+        errors: [
+          { status: 401, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 404, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 409, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 422, schema: { kind: "reference", name: "ErrorResponse" } },
+        ],
+        sdkMethod: "getMemo",
+        cliCommand: "get-memo",
+        mcpTool: "get_memo",
+      },
+      {
+        operationId: "generateMemo",
+        method: "POST",
+        path: "/api/v1/applications/{id}/memo/generate",
+        description: "Starts durable memo generation after the credit picture is ready.",
+        tag: "Memos",
+        pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
+        success: {
+          status: 202,
+          envelope: "OperationEnvelope",
+          data: { kind: "reference", name: "Operation" },
+        },
+        errors: [
+          { status: 401, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 404, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 409, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 422, schema: { kind: "reference", name: "ErrorResponse" } },
+        ],
+        sdkMethod: "generateMemo",
+        cliCommand: "generate-memo",
+        mcpTool: "generate_memo",
+      },
+      {
         operationId: "getOperation",
         method: "GET",
         path: "/api/v1/operations/{id}",
@@ -173,6 +217,36 @@ describe("the supported contract", () => {
       kind: "string",
       enum: ["high", "low", "medium"],
     });
+    expect(model.schemas.find((schema) => schema.name === "MemoRecommendation")?.type).toEqual({
+      kind: "string",
+      enum: ["approve", "decline", "review"],
+    });
+    expect(model.schemas.find((schema) => schema.name === "MemoStatus")?.type).toEqual({
+      kind: "string",
+      enum: ["completed"],
+    });
+    const creditMemoSchema = model.schemas.find((schema) => schema.name === "CreditMemo")?.type;
+    if (creditMemoSchema?.kind !== "object") throw new Error("Expected CreditMemo object schema");
+    expect(creditMemoSchema.properties).toEqual([
+      { name: "applicationId", required: true, type: { kind: "string" } },
+      {
+        name: "generatedAt",
+        required: true,
+        type: { kind: "string", format: "date-time" },
+      },
+      { name: "id", required: true, type: { kind: "string" } },
+      {
+        name: "recommendation",
+        required: true,
+        type: { kind: "reference", name: "MemoRecommendation" },
+      },
+      {
+        name: "status",
+        required: true,
+        type: { kind: "reference", name: "MemoStatus" },
+      },
+      { name: "summary", required: true, type: { kind: "string" } },
+    ]);
     const creditPictureSchema = model.schemas.find(
       (schema) => schema.name === "CreditPicture",
     )?.type;

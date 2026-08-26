@@ -65,6 +65,57 @@
         "title": "ApplicationStatus",
         "type": "string"
       },
+      "CreditMemo": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationId": {
+            "title": "Applicationid",
+            "type": "string"
+          },
+          "generatedAt": {
+            "format": "date-time",
+            "title": "Generatedat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/MemoRecommendation"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemoStatus"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "applicationId",
+          "status",
+          "summary",
+          "recommendation",
+          "generatedAt"
+        ],
+        "title": "CreditMemo",
+        "type": "object"
+      },
+      "CreditMemoEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CreditMemo"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CreditMemoEnvelope",
+        "type": "object"
+      },
       "CreditPicture": {
         "additionalProperties": false,
         "properties": {
@@ -202,6 +253,22 @@
         ],
         "title": "ErrorResponse",
         "type": "object"
+      },
+      "MemoRecommendation": {
+        "enum": [
+          "approve",
+          "decline",
+          "review"
+        ],
+        "title": "MemoRecommendation",
+        "type": "string"
+      },
+      "MemoStatus": {
+        "enum": [
+          "completed"
+        ],
+        "title": "MemoStatus",
+        "type": "string"
       },
       "Operation": {
         "additionalProperties": false,
@@ -663,6 +730,164 @@
         "summary": "Upload a financial document",
         "tags": [
           "Documents"
+        ]
+      }
+    },
+    "/api/v1/applications/{id}/memo": {
+      "get": {
+        "description": "Retrieves the deterministic credit memo after generation succeeds.",
+        "operationId": "getMemo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditMemoEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The bearer credential is missing or invalid."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application does not exist."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Memo generation has not succeeded."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application identifier is invalid."
+          }
+        },
+        "security": [
+          {
+            "KitaBearer": []
+          }
+        ],
+        "summary": "Get the completed credit memo",
+        "tags": [
+          "Memos"
+        ]
+      }
+    },
+    "/api/v1/applications/{id}/memo/generate": {
+      "post": {
+        "description": "Starts durable memo generation after the credit picture is ready.",
+        "operationId": "generateMemo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The bearer credential is missing or invalid."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application does not exist."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application credit picture is not ready."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application identifier is invalid."
+          }
+        },
+        "security": [
+          {
+            "KitaBearer": []
+          }
+        ],
+        "summary": "Generate a credit memo",
+        "tags": [
+          "Memos"
         ]
       }
     },

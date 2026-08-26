@@ -17,6 +17,19 @@ export interface ApplicationEnvelope {
 
 export type ApplicationStatus = "created";
 
+export interface CreditMemo {
+  "applicationId": string;
+  "generatedAt": string;
+  "id": string;
+  "recommendation": MemoRecommendation;
+  "status": MemoStatus;
+  "summary": string;
+}
+
+export interface CreditMemoEnvelope {
+  "data": CreditMemo;
+}
+
 export interface CreditPicture {
   "annualRevenue": number;
   "applicationId": string;
@@ -52,6 +65,10 @@ export interface ErrorResponse {
   "code": string;
   "message": string;
 }
+
+export type MemoRecommendation = "approve" | "decline" | "review";
+
+export type MemoStatus = "completed";
 
 export interface Operation {
   "applicationId": string;
@@ -156,6 +173,26 @@ export class Underwriter {
       "POST",
       `/api/v1/applications/${encodeURIComponent(id)}/documents`,
       file, "file",
+      options,
+    ).then((envelope) => envelope.data);
+  }
+
+  /** Retrieves the deterministic credit memo after generation succeeds. */
+  async getMemo(id: string, options: RequestOptions = {}): Promise<CreditMemo> {
+    return this.request<CreditMemoEnvelope>(
+      "GET",
+      `/api/v1/applications/${encodeURIComponent(id)}/memo`,
+      undefined, {},
+      options,
+    ).then((envelope) => envelope.data);
+  }
+
+  /** Starts durable memo generation after the credit picture is ready. */
+  async generateMemo(id: string, options: RequestOptions = {}): Promise<Operation> {
+    return this.request<OperationEnvelope>(
+      "POST",
+      `/api/v1/applications/${encodeURIComponent(id)}/memo/generate`,
+      undefined, {},
       options,
     ).then((envelope) => envelope.data);
   }

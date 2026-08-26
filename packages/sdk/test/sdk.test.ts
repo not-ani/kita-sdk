@@ -243,3 +243,54 @@ test("getCreditPicture makes one request and unwraps the typed picture", async (
     "https://mock.example/api/v1/applications/app%2Fgenerated/credit",
   ]);
 });
+
+test("memo methods each make one request and never orchestrate the workflow", async () => {
+  const requests: { url: string; init?: RequestInit }[] = [];
+  const pending = {
+    id: "op_memo",
+    applicationId: "app/generated",
+    kind: "memo",
+    status: "pending",
+    createdAt: "2026-01-02T03:04:05Z",
+    completionAt: null,
+  } as const;
+  const memo = {
+    id: "memo_generated",
+    applicationId: "app/generated",
+    status: "completed",
+    summary: "Stable cash flow and moderate leverage require lender review.",
+    recommendation: "review",
+    generatedAt: "2026-01-02T03:04:05.050Z",
+  } as const;
+  const client = new Underwriter({
+    apiKey: "explicit-test-key",
+    baseUrl: "https://mock.example",
+    fetch: async (input, init) => {
+      requests.push({ url: String(input), init });
+      return Response.json({
+        data: String(input).endsWith("/memo/generate") ? pending : memo,
+      });
+    },
+  });
+
+  await expect(client.generateMemo("app/generated")).resolves.toEqual(pending);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    url: "https://mock.example/api/v1/applications/app%2Fgenerated/memo/generate",
+    init: {
+      method: "POST",
+      headers: { authorization: "Bearer explicit-test-key" },
+    },
+  });
+  expect(requests[0]?.init?.body).toBeUndefined();
+
+  await expect(client.getMemo("app/generated")).resolves.toEqual(memo);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({
+    url: "https://mock.example/api/v1/applications/app%2Fgenerated/memo",
+    init: {
+      method: "GET",
+      headers: { authorization: "Bearer explicit-test-key" },
+    },
+  });
+});

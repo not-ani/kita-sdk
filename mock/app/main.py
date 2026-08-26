@@ -14,6 +14,8 @@ from .models import (
     ApplicationCreateRequest,
     ApplicationEnvelope,
     ApplicationStatus,
+    CreditMemo,
+    CreditMemoEnvelope,
     CreditPicture,
     CreditPictureEnvelope,
     Document,
@@ -21,6 +23,8 @@ from .models import (
     DocumentStatus,
     DocumentUploadRequest,
     ErrorResponse,
+    MemoRecommendation,
+    MemoStatus,
     Operation,
     OperationEnvelope,
     OperationKind,
@@ -98,18 +102,26 @@ class InMemoryStore:
             }
         )
 
-    def assessment_succeeded(self, application_id: str) -> bool:
+    def succeeded_operation(
+        self, application_id: str, kind: OperationKind
+    ) -> StoredOperation | None:
         for stored in self.operations.values():
             operation = stored.operation
             observed = self.read_operation(operation.id)
             if (
                 operation.application_id == application_id
-                and operation.kind == OperationKind.ASSESSMENT
+                and operation.kind == kind
                 and observed is not None
                 and observed.status == OperationStatus.SUCCEEDED
             ):
-                return True
-        return False
+                return stored
+        return None
+
+    def assessment_succeeded(self, application_id: str) -> bool:
+        return (
+            self.succeeded_operation(application_id, OperationKind.ASSESSMENT)
+            is not None
+        )
 
 
 app.state.store = InMemoryStore()
@@ -391,5 +403,116 @@ async def get_credit_picture(
             total_debt=400_000,
             debt_service_coverage_ratio=1.75,
             risk_rating=RiskRating.MEDIUM,
+        )
+    )
+
+
+@app.post(
+    "/api/v1/applications/{id}/memo/generate",
+    operation_id="generateMemo",
+    tags=["Memos"],
+    summary="Generate a credit memo",
+    description="Starts durable memo generation after the credit picture is ready.",
+    response_model=OperationEnvelope,
+    response_model_by_alias=True,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "The bearer credential is missing or invalid.",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "The application does not exist.",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "The application credit picture is not ready.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "The application identifier is invalid.",
+        },
+    },
+)
+async def generate_memo(
+    id: Annotated[str, Path(min_length=1)],
+    _authenticated: Annotated[None, Depends(require_api_key)],
+    store: Annotated[InMemoryStore, Depends(get_store)],
+) -> OperationEnvelope:
+    if id not in store.applications:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
+    if not store.assessment_succeeded(id):
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            "not_ready",
+            "Credit picture is not ready",
+        )
+
+    created_at = store.clock()
+    operation = Operation(
+        id=f"op_{uuid4().hex}",
+        application_id=id,
+        kind=OperationKind.MEMO,
+        status=OperationStatus.PENDING,
+        created_at=created_at,
+        completion_at=None,
+    )
+    store.operations[operation.id] = StoredOperation(
+        operation=operation,
+        ready_at=created_at + store.operation_delay,
+    )
+    return OperationEnvelope(data=operation)
+
+
+@app.get(
+    "/api/v1/applications/{id}/memo",
+    operation_id="getMemo",
+    tags=["Memos"],
+    summary="Get the completed credit memo",
+    description="Retrieves the deterministic credit memo after generation succeeds.",
+    response_model=CreditMemoEnvelope,
+    response_model_by_alias=True,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "The bearer credential is missing or invalid.",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "The application does not exist.",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "Memo generation has not succeeded.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "The application identifier is invalid.",
+        },
+    },
+)
+async def get_memo(
+    id: Annotated[str, Path(min_length=1)],
+    _authenticated: Annotated[None, Depends(require_api_key)],
+    store: Annotated[InMemoryStore, Depends(get_store)],
+) -> CreditMemoEnvelope:
+    if id not in store.applications:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
+    stored = store.succeeded_operation(id, OperationKind.MEMO)
+    if stored is None:
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            "not_ready",
+            "Credit memo is not ready",
+        )
+    return CreditMemoEnvelope(
+        data=CreditMemo(
+            id=f"memo_{stored.operation.id.removeprefix('op_')}",
+            application_id=id,
+            status=MemoStatus.COMPLETED,
+            summary="Stable cash flow and moderate leverage require lender review.",
+            recommendation=MemoRecommendation.REVIEW,
+            generated_at=stored.ready_at,
         )
     )
