@@ -468,7 +468,7 @@ describe("the supported contract", () => {
       [
         { type: "array", items: { type: "integer" } },
         { kind: "array", items: { kind: "integer" } },
-        "Promise<readonly number[]>",
+        "Promise<ReadonlyArray<number>>",
       ],
       [
         {
@@ -508,13 +508,17 @@ describe("the supported contract", () => {
     }
   });
 
-  test("parenthesizes nullable array items in type-checked generated TypeScript", async () => {
+  test("renders enum and nullable-object arrays as type-checked generic types", async () => {
     const document = await goldenContract();
     const components = document.components as Record<string, Record<string, unknown>>;
     const schemas = components.schemas as Record<string, Record<string, unknown>>;
     const envelope = schemas.ApplicationEnvelope as Record<string, unknown>;
     const properties = envelope.properties as Record<string, unknown>;
     properties.data = {
+      type: "array",
+      items: { type: "string", enum: ["draft", "complete"] },
+    };
+    schemas.NullableObjectList = {
       type: "array",
       items: {
         anyOf: [
@@ -529,10 +533,34 @@ describe("the supported contract", () => {
       },
     };
 
-    const sdk = generateArtifacts(compileOpenApi(document)).get("packages/sdk/src/generated.ts");
+    expect(analyzeOpenApiCompatibility(document).diagnostics).toEqual([]);
+    const model = compileOpenApi(document);
+    expect(
+      model.operations.find((operation) => operation.operationId === "createApplication")?.success
+        .data,
+    ).toEqual({
+      kind: "array",
+      items: { kind: "string", enum: ["complete", "draft"] },
+    });
+    expect(model.schemas.find((schema) => schema.name === "NullableObjectList")?.type).toEqual({
+      kind: "array",
+      items: {
+        kind: "nullable",
+        type: {
+          kind: "object",
+          additionalProperties: false,
+          properties: [{ name: "score", required: true, type: { kind: "number" } }],
+        },
+      },
+    });
+
+    const sdk = generateArtifacts(model).get("packages/sdk/src/generated.ts");
     expect(sdk).toBeDefined();
     if (sdk === undefined) throw new Error("Expected generated SDK artifact");
-    expect(sdk).toContain('Promise<readonly ({ "score": number } | null)[]>');
+    expect(sdk).toContain('Promise<ReadonlyArray<"complete" | "draft">>');
+    expect(sdk).toContain(
+      'export type NullableObjectList = ReadonlyArray<{ "score": number } | null>;',
+    );
     expect(typeScriptDiagnostics(sdk)).toEqual([]);
   });
 
