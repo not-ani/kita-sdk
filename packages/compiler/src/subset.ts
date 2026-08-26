@@ -1,4 +1,9 @@
-export type JsonObject = Record<string, unknown>;
+export type JsonValue = boolean | null | number | string | JsonObject | readonly JsonValue[];
+export type JsonInput = JsonValue | undefined;
+
+export interface JsonObject {
+  [key: string]: JsonValue;
+}
 
 export type TypeModel =
   | { kind: "reference"; name: string }
@@ -41,14 +46,18 @@ export interface SchemaIssue {
 type ReportIssue = (issue: SchemaIssue) => void;
 
 export interface ResolvedReference {
-  value: unknown;
+  value: JsonValue;
   pointer: string;
   reference: string;
   stack: readonly string[];
 }
 
-export function isJsonObject(value: unknown): value is JsonObject {
+export function isJsonObject(value: JsonInput): value is JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isString(value: JsonInput): value is string {
+  return typeof value === "string";
 }
 
 export function escapePointerSegment(value: string): string {
@@ -72,13 +81,13 @@ function report(
 
 export function resolveLocalReference(
   document: JsonObject,
-  value: unknown,
+  value: JsonInput,
   pointer: string,
   expectedRoot: "schemas" | "responses",
   reportIssue: ReportIssue,
   stack: readonly string[] = [],
 ): ResolvedReference | undefined {
-  if (typeof value !== "string" || !value.startsWith("#/")) {
+  if (!isString(value) || !value.startsWith("#/")) {
     return report(
       reportIssue,
       "UNSUPPORTED_REFERENCE",
@@ -108,7 +117,7 @@ export function resolveLocalReference(
     );
   }
 
-  let current: unknown = document;
+  let current: JsonValue = document;
   let targetPointer = "";
   for (const encoded of value.slice(2).split("/")) {
     const segment = encoded.replaceAll("~1", "/").replaceAll("~0", "~");
@@ -122,7 +131,7 @@ export function resolveLocalReference(
         `Cannot resolve ${value}`,
       );
     }
-    current = current[segment];
+    current = current[segment]!;
   }
   return {
     value: current,
@@ -152,7 +161,7 @@ function knownKeys(
 }
 
 function objectSchema(
-  value: unknown,
+  value: JsonInput,
   pointer: string,
   reportIssue: ReportIssue,
 ): JsonObject | undefined {
@@ -169,7 +178,7 @@ function objectSchema(
 
 export function compileSchema(
   document: JsonObject,
-  value: unknown,
+  value: JsonInput,
   pointer: string,
   reportIssue: ReportIssue,
   stack: readonly string[] = [],
@@ -274,7 +283,7 @@ export function compileSchema(
       "Array-valued types are outside the supported subset; nullable values use anyOf",
     );
   }
-  if (typeof schema.type !== "string" || schema.type.length === 0) {
+  if (!isString(schema.type) || schema.type.length === 0) {
     return report(
       reportIssue,
       "INVALID_SCHEMA_TYPE",
@@ -309,7 +318,7 @@ export function compileSchema(
     }
     if (
       schema.enum !== undefined &&
-      (!Array.isArray(schema.enum) || schema.enum.some((item) => typeof item !== "string"))
+      (!Array.isArray(schema.enum) || !schema.enum.every(isString))
     ) {
       return report(
         reportIssue,
@@ -319,7 +328,7 @@ export function compileSchema(
         "Expected string values",
       );
     }
-    if (schema.format !== undefined && (typeof schema.format !== "string" || schema.format.length === 0)) {
+    if (schema.format !== undefined && (!isString(schema.format) || schema.format.length === 0)) {
       return report(
         reportIssue,
         "INVALID_SCHEMA",
@@ -340,12 +349,13 @@ export function compileSchema(
         "Expected a non-negative integer",
       );
     }
-    return {
+    const stringType: Extract<TypeModel, { kind: "string" }> = {
       kind: "string",
-      ...(schema.enum === undefined ? {} : { enum: [...schema.enum].sort() }),
-      ...(schema.format === undefined ? {} : { format: schema.format }),
-      ...(schema.minLength === undefined ? {} : { minLength: Number(schema.minLength) }),
     };
+    if (Array.isArray(schema.enum)) stringType.enum = [...schema.enum].sort();
+    if (isString(schema.format)) stringType.format = schema.format;
+    if (schema.minLength !== undefined) stringType.minLength = Number(schema.minLength);
+    return stringType;
   }
 
   if (schema.type === "number" || schema.type === "integer" || schema.type === "boolean") {
@@ -396,7 +406,7 @@ export function compileSchema(
   }
   const properties = objectSchema(schema.properties, childPointer(pointer, "properties"), reportIssue);
   if (properties === undefined) return undefined;
-  if (!Array.isArray(schema.required) || schema.required.some((item) => typeof item !== "string")) {
+  if (!Array.isArray(schema.required) || !schema.required.every(isString)) {
     report(
       reportIssue,
       "INVALID_SCHEMA",
@@ -408,7 +418,7 @@ export function compileSchema(
   }
   const requiredNames = new Set(
     Array.isArray(schema.required)
-      ? schema.required.filter((item): item is string => typeof item === "string")
+      ? schema.required.filter(isString)
       : [],
   );
   const undeclared = [...requiredNames].find((name) => !(name in properties));
@@ -462,11 +472,7 @@ export function invalidOperationIdReason(operationId: string): string | undefine
   return undefined;
 }
 
-export function generatedOperationNames(operationId: string): {
-  sdkMethod: string;
-  cliCommand: string;
-  mcpTool: string;
-} {
+export function generatedOperationNames(operationId: string) {
   return {
     sdkMethod: operationId,
     cliCommand: operationId.replaceAll(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(),

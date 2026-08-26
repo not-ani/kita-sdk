@@ -2,6 +2,8 @@
 
 import { Underwriter, type ApplicationCreateRequest, type FileInput } from "@kita-lab/sdk";
 
+export type GeneratedCommandInput = ApplicationCreateRequest | FileInput | undefined;
+
 export const commandDefinitions = [
   {
     "name": "create-application",
@@ -89,10 +91,11 @@ export async function executeGeneratedCommand(
   client: Underwriter,
   commandName: string,
   positionalArguments: readonly string[],
-  input: unknown,
-): Promise<unknown> {
+  input: GeneratedCommandInput,
+) {
   switch (commandName) {
     case "create-application":
+      // SAFETY: The selected generated command owns this input contract.
       return client.createApplication(input as ApplicationCreateRequest);
     case "get-application":
       return client.getApplication(positionalArgument(positionalArguments, 0, "id"));
@@ -101,6 +104,7 @@ export async function executeGeneratedCommand(
     case "get-credit-picture":
       return client.getCreditPicture(positionalArgument(positionalArguments, 0, "id"));
     case "upload-document":
+      // SAFETY: The selected generated command owns this input contract.
       return client.uploadDocument(positionalArgument(positionalArguments, 0, "id"), input as FileInput);
     case "get-memo":
       return client.getMemo(positionalArgument(positionalArguments, 0, "id"));

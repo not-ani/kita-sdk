@@ -4,8 +4,11 @@ import {
   generatedOperationNames,
   invalidOperationIdReason,
   isJsonObject,
+  isString,
   resolveLocalReference,
+  type JsonInput,
   type JsonObject,
+  type JsonValue,
   type SchemaIssue,
   type TypeModel,
 } from "./subset.js";
@@ -75,15 +78,15 @@ function throwIssue(issue: SchemaIssue): never {
   throw new ContractError(issue.code, issue.pointer, issue.reason);
 }
 
-function objectAt(value: unknown, pointer: string): JsonObject {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+function objectAt(value: JsonInput, pointer: string): JsonObject {
+  if (!isJsonObject(value)) {
     throw new ContractError("INVALID_CONTRACT", pointer, "Expected an object");
   }
-  return value as JsonObject;
+  return value;
 }
 
-function stringAt(value: unknown, pointer: string): string {
-  if (typeof value !== "string" || value.length === 0) {
+function stringAt(value: JsonInput, pointer: string): string {
+  if (!isString(value) || value.length === 0) {
     throw new ContractError("INVALID_CONTRACT", pointer, "Expected a non-empty string");
   }
   return value;
@@ -106,7 +109,7 @@ function assertKnownKeys(
   }
 }
 
-function responseAt(document: JsonObject, value: unknown, pointer: string): JsonObject {
+function responseAt(document: JsonObject, value: JsonInput, pointer: string): JsonObject {
   const response = objectAt(value, pointer);
   if (!("$ref" in response)) return response;
   assertKnownKeys(response, ["$ref"], pointer, "UNSUPPORTED_RESPONSE_REFERENCE");
@@ -120,7 +123,7 @@ function responseAt(document: JsonObject, value: unknown, pointer: string): Json
   return objectAt(resolved?.value, resolved?.pointer ?? childPointer(pointer, "$ref"));
 }
 
-function compileType(document: JsonObject, value: unknown, pointer: string): TypeModel {
+function compileType(document: JsonObject, value: JsonInput, pointer: string): TypeModel {
   const compiled = compileSchema(document, value, pointer, throwIssue);
   if (compiled === undefined) throw new Error("Schema validation did not report an issue");
   return compiled;
@@ -133,7 +136,7 @@ function expectReference(type: TypeModel, pointer: string): string {
   return type.name;
 }
 
-export function compileOpenApi(value: unknown): ContractModel {
+export function compileOpenApi(value: JsonValue): ContractModel {
   const document = objectAt(value, "");
   const openapi = stringAt(document.openapi, "/openapi");
   if (!openapi.startsWith("3.1.")) {
@@ -187,7 +190,7 @@ export function compileOpenApi(value: unknown): ContractModel {
       const operationValue = pathItem[method];
       const availableOperationId =
         isJsonObject(operationValue) &&
-        typeof operationValue.operationId === "string" &&
+        isString(operationValue.operationId) &&
         operationValue.operationId.length > 0
           ? operationValue.operationId
           : undefined;
@@ -502,19 +505,20 @@ export function compileOpenApi(value: unknown): ContractModel {
           }
         }
 
-        operations.push({
+        const compiledOperation: OperationModel = {
           operationId,
-          method: method.toUpperCase() as "GET" | "POST",
+          method: method === "get" ? "GET" : "POST",
           path,
           description,
           tag,
           authentication,
           pathParameters,
-          ...(request === undefined ? {} : { request }),
           success: { status: Number(successCode), envelope: envelopeName, data: dataProperty.type },
           errors,
           ...generatedNames,
-        });
+        };
+        if (request !== undefined) compiledOperation.request = request;
+        operations.push(compiledOperation);
       } catch (error) {
         if (
           error instanceof ContractError &&
@@ -553,12 +557,11 @@ export function schemaToJsonSchema(contract: ContractModel, type: TypeModel): Js
     return { anyOf: [schemaToJsonSchema(contract, type.type), { type: "null" }] };
   }
   if (type.kind === "string") {
-    return {
-      type: "string",
-      ...(type.enum === undefined ? {} : { enum: [...type.enum] }),
-      ...(type.format === undefined ? {} : { format: type.format }),
-      ...(type.minLength === undefined ? {} : { minLength: type.minLength }),
-    };
+    const schema: JsonObject = { type: "string" };
+    if (type.enum !== undefined) schema.enum = [...type.enum];
+    if (type.format !== undefined) schema.format = type.format;
+    if (type.minLength !== undefined) schema.minLength = type.minLength;
+    return schema;
   }
   if (type.kind === "number" || type.kind === "integer" || type.kind === "boolean") {
     return { type: type.kind };

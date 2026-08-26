@@ -15,6 +15,7 @@ import {
   type OperationModel,
   type TypeModel,
 } from "./index.js";
+import type { JsonObject, JsonValue } from "./subset.js";
 
 const sourceContract = "contracts/golden.openapi.json";
 const reconstructedContract = "docs/kita-underwriter-reconstructed.openapi.yaml";
@@ -147,16 +148,16 @@ export class Underwriter {
 
   constructor(options: UnderwriterOptions) {
     this.apiKey = options.apiKey;
-    this.baseUrl = (options.baseUrl ?? "http://127.0.0.1:8000").replace(/\\\/+$/, "");
+    this.baseUrl = (options.baseUrl ?? "http://127.0.0.1:8000").replace(/\\/+$/, "");
     this.fetchImplementation = options.fetch ?? globalThis.fetch;
   }
 
 ${methods}
 
-  private requestJson<TEnvelope>(
+  private requestJson<TEnvelope, TBody extends object = object>(
     method: "GET" | "POST",
     path: string,
-    body: unknown,
+    body: TBody,
     options: RequestOptions,
   ): Promise<TEnvelope> {
     return this.request(
@@ -187,16 +188,19 @@ ${methods}
     headers: Record<string, string>,
     options: RequestOptions,
   ): Promise<TEnvelope> {
-    const response = await this.fetchImplementation(\`${"${this.baseUrl}"}\${path}\`, {
+    const requestInit: RequestInit = {
       method,
       headers: { authorization: \`Bearer ${"${this.apiKey}"}\`, ...headers },
-      ...(body === undefined ? {} : { body }),
       signal: options.signal,
-    });
-    const decoded: unknown = await response.json();
+    };
+    if (body !== undefined) requestInit.body = body;
+    const response = await this.fetchImplementation(\`${"${this.baseUrl}"}\${path}\`, requestInit);
+    const decoded = await response.json();
     if (!response.ok) {
+      // SAFETY: Error responses are defined by the generated contract as ErrorResponse.
       throw new UnderwriterError(response.status, decoded as ErrorResponse);
     }
+    // SAFETY: TEnvelope is selected from the generated operation's declared success envelope.
     return decoded as TEnvelope;
   }
 }
@@ -225,7 +229,7 @@ function renderCli(contract: ContractModel): string {
             : ["input as FileInput"]),
       ];
       return `    case ${JSON.stringify(operation.cliCommand)}:
-      return client.${operation.sdkMethod}(${arguments_.join(", ")});`;
+${operation.request === undefined ? "" : "      // SAFETY: The selected generated command owns this input contract.\n"}      return client.${operation.sdkMethod}(${arguments_.join(", ")});`;
     })
     .join("\n");
   const importedTypes = [
@@ -241,9 +245,12 @@ function renderCli(contract: ContractModel): string {
       ),
     ),
   ];
+  const generatedInput = [...importedTypes, "undefined"].join(" | ");
   return `// ${sourceHeader}
 
 import { Underwriter${importedTypes.map((name) => `, type ${name}`).join("")} } from "@kita-lab/sdk";
+
+export type GeneratedCommandInput = ${generatedInput};
 
 export const commandDefinitions = ${JSON.stringify(definitions, null, 2)} as const;
 
@@ -261,8 +268,8 @@ export async function executeGeneratedCommand(
   client: Underwriter,
   commandName: string,
   positionalArguments: readonly string[],
-  input: unknown,
-): Promise<unknown> {
+  input: GeneratedCommandInput,
+) {
   switch (commandName) {
 ${cases}
     default:
@@ -272,7 +279,7 @@ ${cases}
 `;
 }
 
-function operationInputSchema(contract: ContractModel, operation: OperationModel): object {
+function operationInputSchema(contract: ContractModel, operation: OperationModel): JsonObject {
   const base64Pattern = "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$";
   if (operation.request === undefined) {
     return {
@@ -319,6 +326,16 @@ function operationInputSchema(contract: ContractModel, operation: OperationModel
 }
 
 function renderMcp(contract: ContractModel): string {
+  const inputType = (operation: OperationModel): string => {
+    if (operation.request?.kind === "json") return renderType(operation.request.schema);
+    const fields = operation.pathParameters
+      .map((parameter) => `${JSON.stringify(parameter.name)}: ${renderType(parameter.type)}`)
+      .join("; ");
+    if (operation.request?.kind === "multipart") {
+      return `{ ${fields}${fields.length === 0 ? "" : "; "}file: McpFileInput }`;
+    }
+    return fields.length === 0 ? "Record<never, never>" : `{ ${fields} }`;
+  };
   const definitions = contract.operations.map((operation) => ({
     name: operation.mcpTool,
     description: operation.description,
@@ -327,15 +344,13 @@ function renderMcp(contract: ContractModel): string {
   }));
   const cases = contract.operations
     .map((operation) => {
-      const pathInputType = `{ ${operation.pathParameters
-        .map((parameter) => `${JSON.stringify(parameter.name)}: ${renderType(parameter.type)}`)
-        .join("; ")} }`;
+      const pathInputType = inputType(operation);
       const pathArguments = operation.pathParameters.map(
         (parameter) => `(input as ${pathInputType})[${JSON.stringify(parameter.name)}]`,
       );
       if (operation.request === undefined) {
         return `    case ${JSON.stringify(operation.mcpTool)}:
-      return client.${operation.sdkMethod}(${pathArguments.join(", ")});`;
+${pathArguments.length === 0 ? "" : "      // SAFETY: AJV validates input against this tool's generated schema before dispatch.\n"}      return client.${operation.sdkMethod}(${pathArguments.join(", ")});`;
       }
       if (operation.request.kind === "json") {
         const arguments_ = [
@@ -343,16 +358,15 @@ function renderMcp(contract: ContractModel): string {
           `input as ${renderType(operation.request.schema)}`,
         ];
         return `    case ${JSON.stringify(operation.mcpTool)}:
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
       return client.${operation.sdkMethod}(${arguments_.join(", ")});`;
       }
-      const inputType = `{ ${operation.pathParameters
-        .map((parameter) => `${parameter.name}: string; `)
-        .join("")}file: McpFileInput }`;
       const multipartPathArguments = operation.pathParameters.map(
         (parameter) => `multipartInput.${parameter.name}`,
       );
       return `    case ${JSON.stringify(operation.mcpTool)}: {
-      const multipartInput = input as ${inputType};
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
+      const multipartInput = input as ${pathInputType};
       const bytes = Buffer.from(multipartInput.file.base64, "base64");
       if (bytes.toString("base64") !== multipartInput.file.base64) {
         throw new Error("base64 must use the canonical padded representation");
@@ -377,6 +391,9 @@ function renderMcp(contract: ContractModel): string {
       ),
     ),
   ];
+  const generatedInput = [
+    ...new Set(contract.operations.map(inputType)),
+  ].join(" | ");
   const hasMultipart = contract.operations.some((operation) => operation.request?.kind === "multipart");
   return `// ${sourceHeader}
 
@@ -390,13 +407,15 @@ ${hasMultipart ? `interface McpFileInput {
 }
 ` : ""}
 
+export type GeneratedToolInput = ${generatedInput};
+
 export const toolDefinitions = ${JSON.stringify(definitions, null, 2)} as const;
 
 export async function executeGeneratedTool(
   client: Underwriter,
   toolName: string,
-  input: unknown,
-): Promise<unknown> {
+  input: GeneratedToolInput,
+) {
   switch (toolName) {
 ${cases}
     default:
@@ -601,9 +620,10 @@ export function generateArtifacts(contract: ContractModel): ReadonlyMap<string, 
   ]);
 }
 
-function parseYaml(source: string): unknown {
+function parseYaml(source: string): JsonValue {
+  // SAFETY: Bun is the required generator runtime, and this local view only exposes its YAML parser.
   const runtime = globalThis as typeof globalThis & {
-    Bun?: { YAML?: { parse(value: string): unknown } };
+    Bun?: { YAML?: { parse(value: string): JsonValue } };
   };
   if (runtime.Bun?.YAML === undefined) {
     throw new Error("Compatibility generation requires Bun's YAML parser");
@@ -613,7 +633,9 @@ function parseYaml(source: string): unknown {
 
 async function main(): Promise<void> {
   const root = resolve(import.meta.dirname, "../../..");
-  const contractDocument: unknown = JSON.parse(await readFile(resolve(root, sourceContract), "utf8"));
+  const contractDocument: JsonValue = JSON.parse(
+    await readFile(resolve(root, sourceContract), "utf8"),
+  );
   const reconstructedDocument = parseYaml(
     await readFile(resolve(root, reconstructedContract), "utf8"),
   );

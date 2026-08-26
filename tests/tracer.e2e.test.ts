@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,6 +34,10 @@ function childEnvironment(overrides: Record<string, string>): Record<string, str
     if (value !== undefined) environment[name] = value;
   }
   return { ...environment, ...overrides };
+}
+
+function isAddressInfo(address: AddressInfo | string | null): address is AddressInfo {
+  return address !== null && typeof address !== "string";
 }
 
 function waitForExit(child: ChildProcess, timeout: number): Promise<boolean> {
@@ -86,7 +90,7 @@ async function availablePort(): Promise<number> {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("Could not allocate a port");
+  if (!isAddressInfo(address)) throw new Error("Could not allocate a port");
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return address.port;
 }

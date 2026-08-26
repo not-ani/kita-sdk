@@ -11,6 +11,8 @@ interface McpFileInput {
 }
 
 
+export type GeneratedToolInput = ApplicationCreateRequest | { "id": string } | { "id": string; file: McpFileInput };
+
 export const toolDefinitions = [
   {
     "name": "create_application",
@@ -488,19 +490,24 @@ export const toolDefinitions = [
 export async function executeGeneratedTool(
   client: Underwriter,
   toolName: string,
-  input: unknown,
-): Promise<unknown> {
+  input: GeneratedToolInput,
+) {
   switch (toolName) {
     case "create_application":
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
       return client.createApplication(input as ApplicationCreateRequest);
     case "get_application":
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
       return client.getApplication((input as { "id": string })["id"]);
     case "start_assessment":
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
       return client.startAssessment((input as { "id": string })["id"]);
     case "get_credit_picture":
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
       return client.getCreditPicture((input as { "id": string })["id"]);
     case "upload_document": {
-      const multipartInput = input as { id: string; file: McpFileInput };
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
+      const multipartInput = input as { "id": string; file: McpFileInput };
       const bytes = Buffer.from(multipartInput.file.base64, "base64");
       if (bytes.toString("base64") !== multipartInput.file.base64) {
         throw new Error("base64 must use the canonical padded representation");
@@ -512,10 +519,13 @@ export async function executeGeneratedTool(
       });
     }
     case "get_memo":
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
       return client.getMemo((input as { "id": string })["id"]);
     case "generate_memo":
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
       return client.generateMemo((input as { "id": string })["id"]);
     case "get_operation":
+      // SAFETY: AJV validates input against this tool's generated schema before dispatch.
       return client.getOperation((input as { "id": string })["id"]);
     default:
       throw new Error(`Unknown tool: ${toolName}`);

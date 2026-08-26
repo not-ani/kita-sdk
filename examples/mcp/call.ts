@@ -1,22 +1,25 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+interface McpEnvironment {
+  [name: string]: string;
+}
+
 const apiKey = process.env.KITA_API_KEY;
 if (apiKey === undefined || apiKey.length === 0) {
   throw new Error("KITA_API_KEY must be loaded before starting the MCP example");
 }
 
 const client = new Client({ name: "kita-underwriter-example", version: "0.0.0" });
+const environment: McpEnvironment = { KITA_API_KEY: apiKey };
+if (process.env.KITA_API_BASE !== undefined) {
+  environment.KITA_API_BASE = process.env.KITA_API_BASE;
+}
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["packages/mcp/dist/index.js"],
   cwd: process.cwd(),
-  env: {
-    KITA_API_KEY: apiKey,
-    ...(process.env.KITA_API_BASE === undefined
-      ? {}
-      : { KITA_API_BASE: process.env.KITA_API_BASE }),
-  },
+  env: environment,
 });
 
 try {

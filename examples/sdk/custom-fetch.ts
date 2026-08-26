@@ -12,12 +12,7 @@ const observedFetch: typeof globalThis.fetch = async (input, init) => {
   try {
     return await globalThis.fetch(input, init);
   } finally {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
+    const url = input instanceof URL ? input.href : input instanceof Request ? input.url : input;
     process.stderr.write(
       `${JSON.stringify({
         method: init?.method ?? "GET",

@@ -1,4 +1,4 @@
-import { Underwriter } from "@kita-lab/sdk";
+import { Underwriter, type UnderwriterOptions } from "@kita-lab/sdk";
 
 function requiredEnvironmentVariable(name: "KITA_API_KEY"): string {
   const value = process.env[name];
@@ -12,9 +12,10 @@ export function createUnderwriter(
   fetchImplementation?: typeof globalThis.fetch,
 ): Underwriter {
   const baseUrl = process.env.KITA_API_BASE;
-  return new Underwriter({
+  const options: UnderwriterOptions = {
     apiKey: requiredEnvironmentVariable("KITA_API_KEY"),
-    ...(baseUrl === undefined ? {} : { baseUrl }),
-    ...(fetchImplementation === undefined ? {} : { fetch: fetchImplementation }),
-  });
+  };
+  if (baseUrl !== undefined) options.baseUrl = baseUrl;
+  if (fetchImplementation !== undefined) options.fetch = fetchImplementation;
+  return new Underwriter(options);
 }

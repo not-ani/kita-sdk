@@ -9,11 +9,21 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { Underwriter, UnderwriterError, type UnderwriterOptions } from "@kita-lab/sdk";
 import { Ajv, type ValidateFunction } from "ajv";
 
-import { executeGeneratedTool, toolDefinitions } from "./generated.js";
+import {
+  executeGeneratedTool,
+  toolDefinitions,
+  type GeneratedToolInput,
+} from "./generated.js";
 
-function errorMessage(error: unknown): string {
-  if (error instanceof UnderwriterError) return JSON.stringify(error.body);
-  return error instanceof Error ? error.message : "Unknown MCP tool error";
+type GeneratedToolResult = Awaited<ReturnType<typeof executeGeneratedTool>>;
+
+function errorMessage(cause: unknown): string {
+  if (cause instanceof UnderwriterError) return JSON.stringify(cause.body);
+  return cause instanceof Error ? cause.message : "Unknown MCP tool error";
+}
+
+function isStructuredContent(value: GeneratedToolResult): value is GeneratedToolResult & object {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export function createMcpServer(options: UnderwriterOptions): Server {
@@ -52,8 +62,10 @@ export function createMcpServer(options: UnderwriterOptions): Server {
       };
     }
     try {
-      const result = await executeGeneratedTool(client, request.params.name, input);
-      if (result === null || typeof result !== "object" || Array.isArray(result)) {
+      // SAFETY: AJV validated input against the selected tool's generated schema above.
+      const validatedInput = input as GeneratedToolInput;
+      const result = await executeGeneratedTool(client, request.params.name, validatedInput);
+      if (!isStructuredContent(result)) {
         throw new Error("Generated tool returned a non-object result");
       }
       return {
@@ -73,10 +85,9 @@ export function createMcpServer(options: UnderwriterOptions): Server {
 export async function startMcpServer(): Promise<void> {
   const apiKey = process.env.KITA_API_KEY;
   if (apiKey === undefined || apiKey.length === 0) throw new Error("KITA_API_KEY is required");
-  const server = createMcpServer({
-    apiKey,
-    ...(process.env.KITA_API_BASE === undefined ? {} : { baseUrl: process.env.KITA_API_BASE }),
-  });
+  const options: UnderwriterOptions = { apiKey };
+  if (process.env.KITA_API_BASE !== undefined) options.baseUrl = process.env.KITA_API_BASE;
+  const server = createMcpServer(options);
   await server.connect(new StdioServerTransport());
 }
 

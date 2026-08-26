@@ -4,9 +4,13 @@ import { readFile } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Underwriter, UnderwriterError } from "@kita-lab/sdk";
+import { Underwriter, UnderwriterError, type UnderwriterOptions } from "@kita-lab/sdk";
 
-import { commandDefinitions, executeGeneratedCommand } from "./generated.js";
+import {
+  commandDefinitions,
+  executeGeneratedCommand,
+  type GeneratedCommandInput,
+} from "./generated.js";
 
 async function readStandardInput(): Promise<string> {
   let contents = "";
@@ -38,7 +42,7 @@ export async function runCli(arguments_: readonly string[] = process.argv.slice(
       throw new Error("KITA_API_KEY is required");
     }
     let positionals: readonly string[];
-    let input: unknown;
+    let input: GeneratedCommandInput;
     if (definition.input === "json") {
       const inputIndex = arguments_.indexOf("--input");
       const expectedWithoutInput = 1 + definition.pathParameters.length;
@@ -77,10 +81,9 @@ export async function runCli(arguments_: readonly string[] = process.argv.slice(
         contentType: contentType(path),
       };
     }
-    const client = new Underwriter({
-      apiKey,
-      ...(process.env.KITA_API_BASE === undefined ? {} : { baseUrl: process.env.KITA_API_BASE }),
-    });
+    const options: UnderwriterOptions = { apiKey };
+    if (process.env.KITA_API_BASE !== undefined) options.baseUrl = process.env.KITA_API_BASE;
+    const client = new Underwriter(options);
     const result = await executeGeneratedCommand(client, command, positionals, input);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return 0;

@@ -4,8 +4,11 @@ import {
   generatedOperationNames,
   invalidOperationIdReason,
   isJsonObject,
+  isString,
   resolveLocalReference,
+  type JsonInput,
   type JsonObject,
+  type JsonValue,
   type ResolvedReference,
 } from "./subset.js";
 import { compilerVersion } from "./version.js";
@@ -103,17 +106,18 @@ class OperationDiagnostics {
     reason: string,
   ): void {
     const id = `${code}:${this.operationId ?? "<missing>"}:${pointer || "/"}`;
-    this.diagnostics.set(id, {
+    const diagnostic: CompatibilityDiagnostic = {
       id,
       code,
       category,
       reason,
       pointer: pointer || "/",
-      ...(this.operationId === undefined ? {} : { operationId: this.operationId }),
-    });
+    };
+    if (this.operationId !== undefined) diagnostic.operationId = this.operationId;
+    this.diagnostics.set(id, diagnostic);
   }
 
-  object(value: unknown, pointer: string, label: string): JsonObject | undefined {
+  object(value: JsonInput, pointer: string, label: string): JsonObject | undefined {
     if (!isJsonObject(value)) {
       this.add("INVALID_CONTRACT_OBJECT", "invalid_supported_construct", pointer, `${label} must be an object.`);
       return undefined;
@@ -122,7 +126,7 @@ class OperationDiagnostics {
   }
 
   localReference(
-    value: unknown,
+    value: JsonInput,
     pointer: string,
     expectedRoot: "schemas" | "responses",
     stack: readonly string[] = [],
@@ -137,7 +141,7 @@ class OperationDiagnostics {
     );
   }
 
-  validateSchema(value: unknown, pointer: string, stack: readonly string[] = []): boolean {
+  validateSchema(value: JsonInput, pointer: string, stack: readonly string[] = []): boolean {
     return compileSchema(
       this.document,
       value,
@@ -147,7 +151,7 @@ class OperationDiagnostics {
     ) !== undefined;
   }
 
-  resolveResponse(value: unknown, pointer: string): { value: JsonObject; pointer: string } | undefined {
+  resolveResponse(value: JsonInput, pointer: string): { value: JsonObject; pointer: string } | undefined {
     const response = this.object(value, pointer, "Response");
     if (response === undefined) return undefined;
     if (!("$ref" in response)) return { value: response, pointer };
@@ -160,7 +164,7 @@ class OperationDiagnostics {
     return resolvedResponse === undefined ? undefined : { value: resolvedResponse, pointer: resolved!.pointer };
   }
 
-  responseSchema(response: JsonObject, pointer: string): { value: unknown; pointer: string } | undefined {
+  responseSchema(response: JsonObject, pointer: string): { value: JsonInput; pointer: string } | undefined {
     const allowedResponseKeys = new Set(["content", "description"]);
     const unsupportedResponseKey = Object.keys(response).find((key) => !allowedResponseKeys.has(key));
     if (unsupportedResponseKey !== undefined) {
@@ -185,7 +189,7 @@ class OperationDiagnostics {
     return { value: media.schema, pointer: childPointer(mediaPointer, "schema") };
   }
 
-  validateSuccess(responseValue: unknown, responsePointer: string): void {
+  validateSuccess(responseValue: JsonInput, responsePointer: string): void {
     const resolvedResponse = this.resolveResponse(responseValue, responsePointer);
     if (resolvedResponse === undefined) return;
     const schemaEntry = this.responseSchema(resolvedResponse.value, resolvedResponse.pointer);
@@ -219,7 +223,7 @@ class OperationDiagnostics {
     }
   }
 
-  validateError(responseValue: unknown, responsePointer: string): void {
+  validateError(responseValue: JsonInput, responsePointer: string): void {
     const resolvedResponse = this.resolveResponse(responseValue, responsePointer);
     if (resolvedResponse === undefined) return;
     const schemaEntry = this.responseSchema(resolvedResponse.value, resolvedResponse.pointer);
@@ -232,7 +236,7 @@ class OperationDiagnostics {
     }
     const resolvedSchema = "$ref" in schema
       ? this.localReference(schema.$ref, childPointer(schemaEntry.pointer, "$ref"), "schemas")
-      : { value: schema, pointer: schemaEntry.pointer, reference: "", stack: [] as readonly string[] };
+      : { value: schema, pointer: schemaEntry.pointer, reference: "", stack: [] };
     if (resolvedSchema === undefined) return;
     const errorType = compileSchema(
       this.document,
@@ -257,18 +261,23 @@ class OperationDiagnostics {
   }
 }
 
+interface OperationValidation {
+  operation: CompatibilityOperation;
+  diagnostics: CompatibilityDiagnostic[];
+}
+
 function validateOperation(
   document: JsonObject,
   path: string,
   method: string,
-  operationValue: unknown,
+  operationValue: JsonInput,
   operationIdCounts: ReadonlyMap<string, number>,
   cliCommandOwners: ReadonlyMap<string, ReadonlySet<string>>,
   mcpToolOwners: ReadonlyMap<string, ReadonlySet<string>>,
-): { operation: CompatibilityOperation; diagnostics: CompatibilityDiagnostic[] } {
+): OperationValidation {
   const pointer = childPointer(childPointer("/paths", path), method);
   const operationObject = isJsonObject(operationValue) ? operationValue : undefined;
-  const operationId = operationObject !== undefined && typeof operationObject.operationId === "string" && operationObject.operationId.length > 0
+  const operationId = operationObject !== undefined && isString(operationObject.operationId) && operationObject.operationId.length > 0
     ? operationObject.operationId
     : undefined;
   const collector = new OperationDiagnostics(document, operationId);
@@ -306,10 +315,10 @@ function validateOperation(
         );
       }
     }
-    if (typeof operationObject.description !== "string" || operationObject.description.length === 0) {
+    if (!isString(operationObject.description) || operationObject.description.length === 0) {
       collector.add("MISSING_OPERATION_DESCRIPTION", "invalid_supported_construct", childPointer(pointer, "description"), "A non-empty operation description is required.");
     }
-    if (!Array.isArray(operationObject.tags) || operationObject.tags.length === 0 || operationObject.tags.some((tag) => typeof tag !== "string")) {
+    if (!Array.isArray(operationObject.tags) || operationObject.tags.length === 0 || !operationObject.tags.every(isString)) {
       collector.add("MISSING_OPERATION_TAG", "invalid_supported_construct", childPointer(pointer, "tags"), "At least one string tag is required.");
     }
     const allowedOperationKeys = new Set(["description", "operationId", "parameters", "requestBody", "responses", "security", "summary", "tags"]);
@@ -339,7 +348,7 @@ function validateOperation(
     if (bearer?.type !== "http" || bearer.scheme !== "bearer") {
       collector.add("UNSUPPORTED_SECURITY_SCHEME", "unsupported_construct", "/components/securitySchemes/KitaBearer", "KitaBearer must be an HTTP bearer security scheme.");
     }
-    if (typeof document.openapi !== "string" || !document.openapi.startsWith("3.1.")) {
+    if (!isString(document.openapi) || !document.openapi.startsWith("3.1.")) {
       collector.add("UNSUPPORTED_OPENAPI_VERSION", "unsupported_construct", "/openapi", "Only OpenAPI 3.1 documents are supported.");
     }
 
@@ -359,7 +368,7 @@ function validateOperation(
           collector.add("UNSUPPORTED_PARAMETER_LOCATION", "unsupported_construct", childPointer(parameterPointer, "in"), "Only path parameters are supported.");
           return;
         }
-        const name = typeof parameter.name === "string" ? parameter.name : undefined;
+        const name = isString(parameter.name) ? parameter.name : undefined;
         if (name === undefined) {
           collector.add("INVALID_PATH_PARAMETER", "invalid_supported_construct", childPointer(parameterPointer, "name"), "Path parameter name must be a string.");
           return;
@@ -475,21 +484,22 @@ function validateOperation(
   }
 
   const diagnostics = [...collector.diagnostics.values()].sort(diagnosticSort);
+  const operation: CompatibilityOperation = {
+    method: method.toUpperCase(),
+    path,
+    pointer,
+    operationId,
+    compatible: diagnostics.length === 0,
+    diagnosticIds: diagnostics.map((diagnostic) => diagnostic.id),
+  };
   return {
-    operation: {
-      method: method.toUpperCase(),
-      path,
-      pointer,
-      ...(operationId === undefined ? {} : { operationId }),
-      compatible: diagnostics.length === 0,
-      diagnosticIds: diagnostics.map((diagnostic) => diagnostic.id),
-    },
+    operation,
     diagnostics,
   };
 }
 
 export function analyzeOpenApiCompatibility(
-  value: unknown,
+  value: JsonValue,
   sourceContract = "in-memory OpenAPI document",
 ): CompatibilityReport {
   const document = isJsonObject(value) ? value : {};
@@ -502,7 +512,7 @@ export function analyzeOpenApiCompatibility(
     const pathItem = isJsonObject(paths[path]) ? paths[path] : {};
     for (const method of Object.keys(pathItem).filter((key) => operationMethods.has(key))) {
       const operation = isJsonObject(pathItem[method]) ? pathItem[method] : {};
-      if (typeof operation.operationId === "string" && operation.operationId.length > 0) {
+      if (isString(operation.operationId) && operation.operationId.length > 0) {
         operationIdCounts.set(operation.operationId, (operationIdCounts.get(operation.operationId) ?? 0) + 1);
         const names = generatedOperationNames(operation.operationId);
         const cliOwners = cliCommandOwners.get(names.cliCommand) ?? new Set<string>();
@@ -541,8 +551,8 @@ export function analyzeOpenApiCompatibility(
       compilerVersion,
     },
     source: {
-      title: typeof info.title === "string" ? info.title : "Untitled OpenAPI contract",
-      version: typeof info.version === "string" ? info.version : "unversioned",
+      title: isString(info.title) ? info.title : "Untitled OpenAPI contract",
+      version: isString(info.version) ? info.version : "unversioned",
       authority: "public-reconstruction-non-authoritative",
     },
     summary: {

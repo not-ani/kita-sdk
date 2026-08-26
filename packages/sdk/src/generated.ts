@@ -207,10 +207,10 @@ export class Underwriter {
     ).then((envelope) => envelope.data);
   }
 
-  private requestJson<TEnvelope>(
+  private requestJson<TEnvelope, TBody extends object = object>(
     method: "GET" | "POST",
     path: string,
-    body: unknown,
+    body: TBody,
     options: RequestOptions,
   ): Promise<TEnvelope> {
     return this.request(
@@ -241,16 +241,19 @@ export class Underwriter {
     headers: Record<string, string>,
     options: RequestOptions,
   ): Promise<TEnvelope> {
-    const response = await this.fetchImplementation(`${this.baseUrl}${path}`, {
+    const requestInit: RequestInit = {
       method,
       headers: { authorization: `Bearer ${this.apiKey}`, ...headers },
-      ...(body === undefined ? {} : { body }),
       signal: options.signal,
-    });
-    const decoded: unknown = await response.json();
+    };
+    if (body !== undefined) requestInit.body = body;
+    const response = await this.fetchImplementation(`${this.baseUrl}${path}`, requestInit);
+    const decoded = await response.json();
     if (!response.ok) {
+      // SAFETY: Error responses are defined by the generated contract as ErrorResponse.
       throw new UnderwriterError(response.status, decoded as ErrorResponse);
     }
+    // SAFETY: TEnvelope is selected from the generated operation's declared success envelope.
     return decoded as TEnvelope;
   }
 }

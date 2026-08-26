@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "build": "tsc --build --pretty false",
+    "lint": "oxlint .",
     "contract:export": "uv run --project mock --frozen python mock/export_openapi.py",
     "contract:check": "uv run --project mock --frozen python mock/export_openapi.py --check",
     "generate": "bun packages/compiler/src/generate.ts",
@@ -28,7 +29,9 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.17.5",
+    "@oxlint/plugins": "1.80.0",
     "@types/node": "20.19.10",
+    "oxlint": "1.80.0",
     "typescript": "5.9.3"
   }
 }

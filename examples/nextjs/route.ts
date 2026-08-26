@@ -1,4 +1,9 @@
-import { Underwriter, UnderwriterError, type Operation } from "@kita-lab/sdk";
+import {
+  Underwriter,
+  UnderwriterError,
+  type Operation,
+  type UnderwriterOptions,
+} from "@kita-lab/sdk";
 
 function requiredSecret(name: "KITA_API_KEY"): string {
   const value = process.env[name];
@@ -9,12 +14,9 @@ function requiredSecret(name: "KITA_API_KEY"): string {
 }
 
 function underwriter(): Underwriter {
-  return new Underwriter({
-    apiKey: requiredSecret("KITA_API_KEY"),
-    ...(process.env.KITA_API_BASE === undefined
-      ? {}
-      : { baseUrl: process.env.KITA_API_BASE }),
-  });
+  const options: UnderwriterOptions = { apiKey: requiredSecret("KITA_API_KEY") };
+  if (process.env.KITA_API_BASE !== undefined) options.baseUrl = process.env.KITA_API_BASE;
+  return new Underwriter(options);
 }
 
 async function waitForOperation(
@@ -31,12 +33,12 @@ async function waitForOperation(
   return current;
 }
 
-function errorResponse(error: unknown): Response {
-  if (error instanceof UnderwriterError) {
-    return Response.json(error.body, { status: error.status });
+function errorResponse(cause: unknown): Response {
+  if (cause instanceof UnderwriterError) {
+    return Response.json(cause.body, { status: cause.status });
   }
-  if (error instanceof Error && error.name === "AbortError") {
-    return Response.json({ code: "request_aborted", message: error.message }, { status: 499 });
+  if (cause instanceof Error && cause.name === "AbortError") {
+    return Response.json({ code: "request_aborted", message: cause.message }, { status: 499 });
   }
   return Response.json(
     { code: "internal_error", message: "Unable to complete underwriting" },
@@ -51,7 +53,7 @@ export async function POST(request: Request): Promise<Response> {
     const form = await request.formData();
     const borrowerName = form.get("borrowerName");
     const financials = form.get("financials");
-    if (typeof borrowerName !== "string" || !(financials instanceof File)) {
+    if (borrowerName === null || borrowerName instanceof File || !(financials instanceof File)) {
       return Response.json(
         { code: "invalid_request", message: "borrowerName and financials are required" },
         { status: 422 },
