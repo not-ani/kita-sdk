@@ -135,6 +135,21 @@ function referenceName(document: JsonObject, value: JsonObject, pointer: string)
   return reference.slice(prefix.length).replaceAll("~1", "/").replaceAll("~0", "~");
 }
 
+function responseAt(document: JsonObject, value: unknown, pointer: string): JsonObject {
+  const response = objectAt(value, pointer);
+  if (!("$ref" in response)) return response;
+  assertKnownKeys(response, ["$ref"], pointer, "UNSUPPORTED_RESPONSE_REFERENCE");
+  const reference = stringAt(response.$ref, `${pointer}/$ref`);
+  if (!reference.startsWith("#/components/responses/")) {
+    throw new ContractError(
+      "INVALID_RESPONSE_REFERENCE",
+      `${pointer}/$ref`,
+      "Expected a local component response reference",
+    );
+  }
+  return objectAt(resolvePointer(document, reference, `${pointer}/$ref`), `${pointer}/$ref`);
+}
+
 function compileType(document: JsonObject, value: unknown, pointer: string): TypeModel {
   const schema = objectAt(value, pointer);
   if ("$ref" in schema) {
@@ -512,7 +527,7 @@ export function compileOpenApi(value: unknown): ContractModel {
       if (successCode === undefined) {
         throw new ContractError("MISSING_SUCCESS_RESPONSE", `${pointer}/responses`, "Expected a 2xx response");
       }
-      const success = objectAt(responses[successCode], `${pointer}/responses/${successCode}`);
+      const success = responseAt(document, responses[successCode], `${pointer}/responses/${successCode}`);
       assertKnownKeys(success, ["content", "description"], `${pointer}/responses/${successCode}`);
       const successContent = objectAt(success.content, `${pointer}/responses/${successCode}/content`);
       if (Object.keys(successContent).join() !== "application/json") {
@@ -551,7 +566,7 @@ export function compileOpenApi(value: unknown): ContractModel {
         .filter((code) => /^[45]\d\d$/.test(code))
         .sort()
         .map((code) => {
-          const response = objectAt(responses[code], `${pointer}/responses/${code}`);
+          const response = responseAt(document, responses[code], `${pointer}/responses/${code}`);
           assertKnownKeys(response, ["content", "description"], `${pointer}/responses/${code}`);
           const content = objectAt(response.content, `${pointer}/responses/${code}/content`);
           if (Object.keys(content).join() !== "application/json") {
@@ -656,3 +671,13 @@ export function schemaToJsonSchema(contract: ContractModel, type: TypeModel): Js
     required: type.properties.filter((property) => property.required).map((property) => property.name),
   };
 }
+
+export {
+  analyzeOpenApiCompatibility,
+  renderCompatibilityJson,
+  renderCompatibilityMarkdown,
+  type CompatibilityDiagnostic,
+  type CompatibilityOperation,
+  type CompatibilityReport,
+  type DiagnosticCategory,
+} from "./compatibility.js";

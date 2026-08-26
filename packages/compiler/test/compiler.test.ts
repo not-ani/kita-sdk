@@ -1,14 +1,39 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 
-import { ContractError, compileOpenApi } from "../src/index.js";
+import {
+  ContractError,
+  analyzeOpenApiCompatibility,
+  compileOpenApi,
+  renderCompatibilityJson,
+  renderCompatibilityMarkdown,
+} from "../src/index.js";
 import { generateArtifacts } from "../src/generate.js";
+import { compatibilityFixtures } from "./fixtures/compatibility.js";
 
 async function goldenContract(): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile("contracts/golden.openapi.json", "utf8")) as Record<string, unknown>;
 }
 
+async function reconstructedContract(): Promise<Record<string, unknown>> {
+  return Bun.YAML.parse(
+    await readFile("docs/kita-underwriter-reconstructed.openapi.yaml", "utf8"),
+  ) as Record<string, unknown>;
+}
+
 describe("the supported contract", () => {
+  test("keeps all eight golden operations diagnostic-free", async () => {
+    const report = analyzeOpenApiCompatibility(await goldenContract());
+
+    expect(report.summary).toEqual({
+      operationCount: 8,
+      compatibleOperationCount: 8,
+      rejectedOperationCount: 0,
+      diagnosticCount: 0,
+    });
+    expect(report.diagnostics).toEqual([]);
+  });
+
   test("normalizes every consumer fact once", async () => {
     const model = compileOpenApi(await goldenContract());
 
@@ -347,5 +372,71 @@ describe("the supported contract", () => {
         pointer: "/components/schemas/ApplicationEnvelope/properties/data/$ref",
       });
     }
+  });
+});
+
+describe("compatibility diagnostics", () => {
+  const cases = [
+    ["unsupported constructs", compatibilityFixtures.unsupportedConstruct, "unsupported_construct", "UNSUPPORTED_PARAMETER_LOCATION"],
+    ["invalid supported constructs", compatibilityFixtures.invalidSupportedConstruct, "invalid_supported_construct", "AMBIGUOUS_AUTHENTICATION"],
+    ["unresolved references", compatibilityFixtures.unresolvedReference, "unresolved_reference", "UNRESOLVED_REFERENCE"],
+    ["missing semantic operation identifiers", compatibilityFixtures.missingSemanticOperationIdentifier, "missing_semantic_operation_identifier", "MISSING_OPERATION_ID"],
+    ["invalid success envelopes", compatibilityFixtures.invalidSuccessEnvelope, "invalid_success_envelope", "INVALID_SUCCESS_ENVELOPE"],
+    ["ambiguous responses", compatibilityFixtures.ambiguousResponse, "ambiguous_response", "AMBIGUOUS_SUCCESS_RESPONSE"],
+  ] as const;
+
+  for (const [name, fixture, category, code] of cases) {
+    test(`reports ${name} independently`, () => {
+      const report = analyzeOpenApiCompatibility(fixture());
+
+      expect(report.summary).toEqual({
+        operationCount: 1,
+        compatibleOperationCount: 0,
+        rejectedOperationCount: 1,
+        diagnosticCount: 1,
+      });
+      expect(report.diagnostics).toHaveLength(1);
+      expect(report.diagnostics[0]).toMatchObject({ category, code });
+      expect(report.diagnostics[0]?.id).toContain(code);
+      expect(report.diagnostics[0]?.reason.length).toBeGreaterThan(0);
+      expect(report.diagnostics[0]?.pointer.startsWith("/")).toBe(true);
+      if (code === "MISSING_OPERATION_ID") {
+        expect(report.diagnostics[0]?.operationId).toBeUndefined();
+      } else {
+        expect(report.diagnostics[0]?.operationId).toBe("getWidget");
+      }
+    });
+  }
+
+  test("renders byte-identical JSON and Markdown on repeated runs", () => {
+    const first = analyzeOpenApiCompatibility(compatibilityFixtures.unsupportedConstruct());
+    const second = analyzeOpenApiCompatibility(compatibilityFixtures.unsupportedConstruct());
+
+    expect(renderCompatibilityJson(first)).toBe(renderCompatibilityJson(second));
+    expect(renderCompatibilityMarkdown(first)).toBe(renderCompatibilityMarkdown(second));
+  });
+
+  test("reports every reconstructed operation deterministically", async () => {
+    const document = await reconstructedContract();
+    const first = analyzeOpenApiCompatibility(document);
+    const second = analyzeOpenApiCompatibility(document);
+
+    expect(first.summary.operationCount).toBe(152);
+    expect(first.summary.compatibleOperationCount).toBe(0);
+    expect(first.summary.rejectedOperationCount).toBe(152);
+    expect(first.summary.diagnosticCount).toBeGreaterThan(152);
+    expect(first.operations.every((operation) => !operation.compatible)).toBe(true);
+    expect(
+      first.diagnostics.every(
+        (diagnostic) =>
+          diagnostic.id.length > 0 &&
+          diagnostic.code.length > 0 &&
+          diagnostic.reason.length > 0 &&
+          diagnostic.pointer.startsWith("/") &&
+          diagnostic.operationId !== undefined,
+      ),
+    ).toBe(true);
+    expect(renderCompatibilityJson(first)).toBe(renderCompatibilityJson(second));
+    expect(renderCompatibilityMarkdown(first)).toBe(renderCompatibilityMarkdown(second));
   });
 });

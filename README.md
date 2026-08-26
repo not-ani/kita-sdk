@@ -38,7 +38,7 @@ The gate restores both locked environments, tests and drift-checks the mock cont
 - `packages/cli` — generated JSON-oriented CLI
 - `packages/mcp` — generated stdio MCP server
 
-The deliberate lab wire decisions and strict compiler subset are recorded in [`docs/contract-conventions.md`](docs/contract-conventions.md).
+The deliberate lab wire decisions are recorded in [`docs/contract-conventions.md`](docs/contract-conventions.md). The exact accepted compiler surface is documented in [`docs/compiler-supported-subset.md`](docs/compiler-supported-subset.md), with committed [JSON](generated/reference/reconstructed-compatibility.json) and [Markdown](generated/reference/reconstructed-compatibility.md) compatibility evidence for the public reconstruction.
 
 ## License
 
