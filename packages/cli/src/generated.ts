@@ -1,23 +1,32 @@
 // Generated from contracts/golden.openapi.json by @kita-lab/compiler v0.0.0. Do not edit.
 
-import { Underwriter, type ApplicationCreateRequest } from "@kita-lab/sdk";
+import { Underwriter, type ApplicationCreateRequest, type FileInput } from "@kita-lab/sdk";
 
 export const commandDefinitions = [
   {
     "name": "create-application",
     "operationId": "createApplication",
     "description": "Creates an application for a named borrower.",
-    "positional": [],
-    "input": "JSON from --input <path> or stdin"
+    "pathParameters": [],
+    "input": "json"
   },
   {
     "name": "get-application",
     "operationId": "getApplication",
     "description": "Retrieves an application by identifier.",
-    "positional": [
+    "pathParameters": [
       "id"
     ],
     "input": null
+  },
+  {
+    "name": "upload-document",
+    "operationId": "uploadDocument",
+    "description": "Attaches one financial document to an existing application.",
+    "pathParameters": [
+      "id"
+    ],
+    "input": "multipart"
   }
 ] as const;
 
@@ -42,6 +51,8 @@ export async function executeGeneratedCommand(
       return client.createApplication(input as ApplicationCreateRequest);
     case "get-application":
       return client.getApplication(positionalArgument(positionalArguments, 0, "id"));
+    case "upload-document":
+      return client.uploadDocument(positionalArgument(positionalArguments, 0, "id"), input as FileInput);
     default:
       throw new Error(`Unknown command: ${commandName}`);
   }

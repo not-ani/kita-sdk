@@ -18,6 +18,7 @@ const sourceHeader = `Generated from ${sourceContract} by @kita-lab/compiler v${
 
 function renderType(type: TypeModel): string {
   if (type.kind === "reference") return type.name;
+  if (type.kind === "binary") return "Blob";
   if (type.kind === "string") {
     return type.enum === undefined ? "string" : type.enum.map((value) => JSON.stringify(value)).join(" | ");
   }
@@ -55,34 +56,64 @@ function renderPath(operation: OperationModel): string {
   return `\`${path}\``;
 }
 
+function renderMethodParameters(operation: OperationModel): string {
+  const requestParameter =
+    operation.request === undefined
+      ? []
+      : operation.request.kind === "json"
+        ? [`input: ${renderType(operation.request.schema)}`]
+        : ["file: FileInput"];
+  return [
+    ...operation.pathParameters.map(
+      (parameter) => `${parameter.name}: ${renderType(parameter.type)}`,
+    ),
+    ...requestParameter,
+    "options: RequestOptions = {}",
+  ].join(", ");
+}
+
 function renderSdk(contract: ContractModel): string {
   const methods = contract.operations
     .map((operation) => {
       const response = renderType(operation.success.data);
-      const parameters = [
-        ...operation.pathParameters.map(
-          (parameter) => `${parameter.name}: ${renderType(parameter.type)}`,
-        ),
-        ...(operation.request === undefined
-          ? []
-          : [`input: ${renderType(operation.request.schema)}`]),
-        "options: RequestOptions = {}",
-      ].join(", ");
+      const requestMethod =
+        operation.request === undefined
+          ? "request"
+          : operation.request.kind === "json"
+            ? "requestJson"
+            : "requestMultipart";
+      const requestArguments =
+        operation.request === undefined
+          ? "undefined, {},"
+          : operation.request.kind === "json"
+            ? "input,"
+            : `file, ${JSON.stringify(operation.request.file.name)},`;
       return `  /** ${operation.description} */
-  async ${operation.sdkMethod}(${parameters}): Promise<${response}> {
-    return this.request<${operation.success.envelope}>(
+  async ${operation.sdkMethod}(${renderMethodParameters(operation)}): Promise<${response}> {
+    return this.${requestMethod}<${operation.success.envelope}>(
       ${JSON.stringify(operation.method)},
       ${renderPath(operation)},
-      ${operation.request === undefined ? "undefined" : "input"},
+      ${requestArguments}
       options,
     ).then((envelope) => envelope.data);
   }`;
     })
     .join("\n\n");
 
+  const fileInput = contract.operations.some((operation) => operation.request?.kind === "multipart")
+    ? `
+export interface FileInput {
+  data: Blob;
+  filename: string;
+  contentType: string;
+}
+`
+    : "";
+
   return `// ${sourceHeader}
 
 ${renderSchemas(contract)}
+${fileInput}
 
 export interface RequestOptions {
   signal?: AbortSignal;
@@ -117,25 +148,46 @@ export class Underwriter {
 
 ${methods}
 
-  private async request<TEnvelope>(
+  private requestJson<TEnvelope>(
     method: "GET" | "POST",
     path: string,
     body: unknown,
     options: RequestOptions,
   ): Promise<TEnvelope> {
-    const headers: Record<string, string> = {
-      authorization: \`Bearer ${"${this.apiKey}"}\`,
-    };
-    const init: RequestInit = {
+    return this.request(
       method,
-      headers,
+      path,
+      JSON.stringify(body),
+      { "content-type": "application/json" },
+      options,
+    );
+  }
+
+  private requestMultipart<TEnvelope>(
+    method: "GET" | "POST",
+    path: string,
+    file: FileInput,
+    fieldName: string,
+    options: RequestOptions,
+  ): Promise<TEnvelope> {
+    const body = new FormData();
+    body.append(fieldName, new Blob([file.data], { type: file.contentType }), file.filename);
+    return this.request(method, path, body, {}, options);
+  }
+
+  private async request<TEnvelope>(
+    method: "GET" | "POST",
+    path: string,
+    body: BodyInit | undefined,
+    headers: Record<string, string>,
+    options: RequestOptions,
+  ): Promise<TEnvelope> {
+    const response = await this.fetchImplementation(\`${"${this.baseUrl}"}\${path}\`, {
+      method,
+      headers: { authorization: \`Bearer ${"${this.apiKey}"}\`, ...headers },
+      ...(body === undefined ? {} : { body }),
       signal: options.signal,
-    };
-    if (body !== undefined) {
-      headers["content-type"] = "application/json";
-      init.body = JSON.stringify(body);
-    }
-    const response = await this.fetchImplementation(\`${"${this.baseUrl}"}\${path}\`, init);
+    });
     const decoded: unknown = await response.json();
     if (!response.ok) {
       throw new UnderwriterError(response.status, decoded as ErrorResponse);
@@ -151,8 +203,8 @@ function renderCli(contract: ContractModel): string {
     name: operation.cliCommand,
     operationId: operation.operationId,
     description: operation.description,
-    positional: operation.pathParameters.map((parameter) => parameter.name),
-    input: operation.request === undefined ? null : "JSON from --input <path> or stdin",
+    pathParameters: operation.pathParameters.map((parameter) => parameter.name),
+    input: operation.request?.kind ?? null,
   }));
   const cases = contract.operations
     .map((operation) => {
@@ -163,7 +215,9 @@ function renderCli(contract: ContractModel): string {
         ),
         ...(operation.request === undefined
           ? []
-          : [`input as ${renderType(operation.request.schema)}`]),
+          : operation.request.kind === "json"
+            ? [`input as ${renderType(operation.request.schema)}`]
+            : ["input as FileInput"]),
       ];
       return `    case ${JSON.stringify(operation.cliCommand)}:
       return client.${operation.sdkMethod}(${arguments_.join(", ")});`;
@@ -172,7 +226,13 @@ function renderCli(contract: ContractModel): string {
   const importedTypes = [
     ...new Set(
       contract.operations.flatMap((operation) =>
-        operation.request?.schema.kind === "reference" ? [operation.request.schema.name] : [],
+        operation.request === undefined
+          ? []
+          : operation.request.kind === "multipart"
+            ? ["FileInput"]
+            : operation.request.schema.kind === "reference"
+              ? [operation.request.schema.name]
+              : [],
       ),
     ),
   ];
@@ -208,22 +268,48 @@ ${cases}
 }
 
 function operationInputSchema(contract: ContractModel, operation: OperationModel): object {
-  if (operation.request !== undefined && operation.pathParameters.length === 0) {
-    return schemaToJsonSchema(contract, operation.request.schema);
+  const base64Pattern = "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$";
+  if (operation.request === undefined) {
+    return {
+      type: "object",
+      additionalProperties: false,
+      properties: Object.fromEntries(
+        operation.pathParameters.map((parameter) => [
+          parameter.name,
+          schemaToJsonSchema(contract, parameter.type),
+        ]),
+      ),
+      required: operation.pathParameters.map((parameter) => parameter.name),
+    };
   }
-  if (operation.request !== undefined) {
-    throw new Error("Combined path and request inputs are not supported yet");
+  if (operation.request.kind === "json") {
+    if (operation.pathParameters.length > 0) {
+      throw new Error("Combined path and JSON inputs are not supported yet");
+    }
+    return schemaToJsonSchema(contract, operation.request.schema);
   }
   return {
     type: "object",
     additionalProperties: false,
-    properties: Object.fromEntries(
-      operation.pathParameters.map((parameter) => [
-        parameter.name,
-        schemaToJsonSchema(contract, parameter.type),
-      ]),
-    ),
-    required: operation.pathParameters.map((parameter) => parameter.name),
+    properties: {
+      ...Object.fromEntries(
+        operation.pathParameters.map((parameter) => [
+          parameter.name,
+          schemaToJsonSchema(contract, parameter.type),
+        ]),
+      ),
+      file: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          filename: { type: "string", minLength: 1 },
+          contentType: { type: "string", minLength: 1 },
+          base64: { type: "string", pattern: base64Pattern },
+        },
+        required: ["filename", "contentType", "base64"],
+      },
+    },
+    required: [...operation.pathParameters.map((parameter) => parameter.name), "file"],
   };
 }
 
@@ -239,28 +325,65 @@ function renderMcp(contract: ContractModel): string {
       const pathInputType = `{ ${operation.pathParameters
         .map((parameter) => `${JSON.stringify(parameter.name)}: ${renderType(parameter.type)}`)
         .join("; ")} }`;
-      const arguments_ = [
-        ...operation.pathParameters.map(
-          (parameter) => `(input as ${pathInputType})[${JSON.stringify(parameter.name)}]`,
-        ),
-        ...(operation.request === undefined
-          ? []
-          : [`input as ${renderType(operation.request.schema)}`]),
-      ];
-      return `    case ${JSON.stringify(operation.mcpTool)}:
+      const pathArguments = operation.pathParameters.map(
+        (parameter) => `(input as ${pathInputType})[${JSON.stringify(parameter.name)}]`,
+      );
+      if (operation.request === undefined) {
+        return `    case ${JSON.stringify(operation.mcpTool)}:
+      return client.${operation.sdkMethod}(${pathArguments.join(", ")});`;
+      }
+      if (operation.request.kind === "json") {
+        const arguments_ = [
+          ...pathArguments,
+          `input as ${renderType(operation.request.schema)}`,
+        ];
+        return `    case ${JSON.stringify(operation.mcpTool)}:
       return client.${operation.sdkMethod}(${arguments_.join(", ")});`;
+      }
+      const inputType = `{ ${operation.pathParameters
+        .map((parameter) => `${parameter.name}: string; `)
+        .join("")}file: McpFileInput }`;
+      const multipartPathArguments = operation.pathParameters.map(
+        (parameter) => `multipartInput.${parameter.name}`,
+      );
+      return `    case ${JSON.stringify(operation.mcpTool)}: {
+      const multipartInput = input as ${inputType};
+      const bytes = Buffer.from(multipartInput.file.base64, "base64");
+      if (bytes.toString("base64") !== multipartInput.file.base64) {
+        throw new Error("base64 must use the canonical padded representation");
+      }
+      return client.${operation.sdkMethod}(${[
+        ...multipartPathArguments,
+        `{
+        data: new Blob([Uint8Array.from(bytes)]),
+        filename: multipartInput.file.filename,
+        contentType: multipartInput.file.contentType,
+      }`,
+      ].join(", ")});
+    }`;
     })
     .join("\n");
   const importedTypes = [
     ...new Set(
       contract.operations.flatMap((operation) =>
-        operation.request?.schema.kind === "reference" ? [operation.request.schema.name] : [],
+        operation.request?.kind === "json" && operation.request.schema.kind === "reference"
+          ? [operation.request.schema.name]
+          : [],
       ),
     ),
   ];
+  const hasMultipart = contract.operations.some((operation) => operation.request?.kind === "multipart");
   return `// ${sourceHeader}
 
+${hasMultipart ? 'import { Buffer } from "node:buffer";\n' : ""}
 import { Underwriter${importedTypes.map((name) => `, type ${name}`).join("")} } from "@kita-lab/sdk";
+
+${hasMultipart ? `interface McpFileInput {
+  filename: string;
+  contentType: string;
+  base64: string;
+}
+` : ""}
 
 export const toolDefinitions = ${JSON.stringify(definitions, null, 2)} as const;
 
@@ -290,18 +413,26 @@ ${operation.description}
 | HTTP | \`${operation.method} ${operation.path}\` → \`${operation.success.status}\` |
 | SDK | \`underwriter.${operation.sdkMethod}(${[
         ...operation.pathParameters.map((parameter) => parameter.name),
-        ...(operation.request === undefined ? [] : ["input"]),
+        ...(operation.request === undefined
+          ? []
+          : [operation.request.kind === "json" ? "input" : "file"]),
       ].join(", ")})\` |
 | CLI | \`kita-underwriter ${operation.cliCommand}${operation.pathParameters
         .map((parameter) => ` <${parameter.name}>`)
-        .join("")}${operation.request === undefined ? "" : " [--input <path>]"}\` |
+        .join("")}${
+        operation.request === undefined
+          ? ""
+          : operation.request.kind === "json"
+            ? " [--input <path>]"
+            : " <file-path>"
+      }\` |
 | MCP | \`${operation.mcpTool}\` |
 
 - Authentication: HTTP bearer credential supplied by adapter configuration.
 - Request media type: ${
         operation.request === undefined ? "none." : `\`${operation.request.mediaType}\`.`
       }
-- Consumer result: unwrapped \`${renderType(operation.success.data)}\`.
+${operation.request?.kind === "multipart" ? "- SDK file value: `{ data: Blob, filename: string, contentType: string }`.\n- MCP file value: `{ filename: string, contentType: string, base64: string }` using canonical padded base64.\n" : ""}- Consumer result: unwrapped \`${renderType(operation.success.data)}\`.
 - Declared errors: ${operation.errors.map((error) => `\`${error.status}\``).join(", ")}.
 `,
     )

@@ -102,6 +102,23 @@ describe("generated application interfaces", () => {
     }
   });
 
+  test("the generated SDK exposes the shared missing-application error", async () => {
+    try {
+      await new Underwriter({ apiKey, baseUrl }).uploadDocument("app_missing", {
+        data: new Blob(["financials"]),
+        filename: "financials.txt",
+        contentType: "text/plain",
+      });
+      throw new Error("Expected upload to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(UnderwriterError);
+      expect(error).toMatchObject({
+        status: 404,
+        body: { code: "not_found", message: "Application not found" },
+      });
+    }
+  });
+
   test("the generated CLI accepts stdin and emits only the unwrapped JSON value", async () => {
     const child = spawn("node", ["packages/cli/dist/index.js", "create-application"], {
       stdio: ["pipe", "pipe", "pipe"],
@@ -196,6 +213,62 @@ describe("generated application interfaces", () => {
     });
   });
 
+  test("the generated CLI reads a positional file and uploads it", async () => {
+    const application = await new Underwriter({ apiKey, baseUrl }).createApplication({
+      borrowerName: "CLI Upload Borrower",
+    });
+    const directory = await mkdtemp(join(tmpdir(), "kita-ticket-04-"));
+    const documentPath = join(directory, "statements.pdf");
+    try {
+      await writeFile(documentPath, "%PDF-cli-financials");
+      const child = spawn(
+        "node",
+        ["packages/cli/dist/index.js", "upload-document", application.id, documentPath],
+        {
+          stdio: ["ignore", "pipe", "pipe"],
+          env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+        },
+      );
+      const [stdout, stderr, [code]] = (await Promise.all([
+        new Response(child.stdout as never).text(),
+        new Response(child.stderr as never).text(),
+        once(child, "exit"),
+      ])) as [string, string, [number]];
+
+      expect(code).toBe(0);
+      expect(stderr).toBe("");
+      expect(JSON.parse(stdout)).toMatchObject({
+        applicationId: application.id,
+        filename: "statements.pdf",
+        contentType: "application/pdf",
+        status: "uploaded",
+      });
+    } finally {
+      await rm(directory, { recursive: true });
+    }
+  });
+
+  test("the generated CLI rejects an unreadable file before making an HTTP request", async () => {
+    const child = spawn(
+      "node",
+      ["packages/cli/dist/index.js", "upload-document", "app_missing", "/does/not/exist.pdf"],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+      },
+    );
+    const [stdout, stderr, [code]] = (await Promise.all([
+      new Response(child.stdout as never).text(),
+      new Response(child.stderr as never).text(),
+      once(child, "exit"),
+    ])) as [string, string, [number]];
+
+    expect(code).toBe(1);
+    expect(stdout).toBe("");
+    expect(JSON.parse(stderr)).toMatchObject({ code: "cli_error" });
+    expect(stderr).not.toContain("not_found");
+  });
+
   test("the generated MCP tool validates input and returns structured domain data", async () => {
     const client = new Client({ name: "ticket-02-test", version: "0.0.0" });
     const transport = new StdioClientTransport({
@@ -211,7 +284,7 @@ describe("generated application interfaces", () => {
     await client.connect(transport);
 
     const tools = await client.listTools();
-    expect(tools.tools).toHaveLength(2);
+    expect(tools.tools).toHaveLength(3);
     expect(tools.tools[0]).toMatchObject({
       name: "create_application",
       inputSchema: {
@@ -259,6 +332,56 @@ describe("generated application interfaces", () => {
         text: JSON.stringify({ code: "not_found", message: "Application not found" }),
       },
     ]);
+
+    const uploadTool = tools.tools.find((tool) => tool.name === "upload_document");
+    expect(uploadTool?.inputSchema).toMatchObject({
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "file"],
+      properties: {
+        id: { type: "string" },
+        file: {
+          type: "object",
+          additionalProperties: false,
+          required: ["filename", "contentType", "base64"],
+        },
+      },
+    });
+
+    const invalidUpload = await client.callTool({
+      name: "upload_document",
+      arguments: {
+        id: "app_missing",
+        file: {
+          filename: "statements.pdf",
+          contentType: "application/pdf",
+          base64: "not base64",
+        },
+      },
+    });
+    expect(invalidUpload.isError).toBe(true);
+    expect(invalidUpload.content).toEqual([
+      expect.objectContaining({ type: "text", text: expect.stringContaining("pattern") }),
+    ]);
+
+    const uploaded = await client.callTool({
+      name: "upload_document",
+      arguments: {
+        id: created.id,
+        file: {
+          filename: "statements.pdf",
+          contentType: "application/pdf",
+          base64: Buffer.from("%PDF-mcp-financials").toString("base64"),
+        },
+      },
+    });
+    expect(uploaded.isError).not.toBe(true);
+    expect(uploaded.structuredContent).toMatchObject({
+      applicationId: created.id,
+      filename: "statements.pdf",
+      contentType: "application/pdf",
+      status: "uploaded",
+    });
 
     await client.close();
   });

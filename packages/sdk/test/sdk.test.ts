@@ -132,3 +132,44 @@ test("native abort failures remain unchanged", async () => {
     expect(error).toBe(abortError);
   }
 });
+
+test("the public SDK serializes one file without owning filesystem behavior", async () => {
+  const bytes = new TextEncoder().encode("financial-document-bytes");
+  let observed: { url: string; init?: RequestInit } | undefined;
+  const client = new Underwriter({
+    apiKey: "explicit-test-key",
+    baseUrl: "https://mock.example",
+    fetch: async (input, init) => {
+      observed = { url: String(input), init };
+      return Response.json(
+        {
+          data: {
+            id: "doc_generated",
+            applicationId: "app/with space",
+            filename: "statements.pdf",
+            contentType: "application/pdf",
+            status: "uploaded",
+          },
+        },
+        { status: 201 },
+      );
+    },
+  });
+
+  const document = await client.uploadDocument("app/with space", {
+    data: new Blob([bytes]),
+    filename: "statements.pdf",
+    contentType: "application/pdf",
+  });
+
+  expect(document.status).toBe("uploaded");
+  expect(observed?.url).toBe("https://mock.example/api/v1/applications/app%2Fwith%20space/documents");
+  expect(observed?.init?.headers).toEqual({ authorization: "Bearer explicit-test-key" });
+  expect(observed?.init?.body).toBeInstanceOf(FormData);
+  const form = observed?.init?.body as FormData;
+  expect([...form.keys()]).toEqual(["file"]);
+  const file = form.get("file") as Blob & { name: string };
+  expect(file.name).toBe("statements.pdf");
+  expect(file.type).toBe("application/pdf");
+  expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+});

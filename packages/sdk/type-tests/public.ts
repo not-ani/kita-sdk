@@ -1,4 +1,4 @@
-import { Underwriter, type Application } from "../src/index.js";
+import { Underwriter, type Application, type Document } from "../src/index.js";
 
 const underwriter = new Underwriter({ apiKey: "explicit" });
 const created: Promise<Application> = underwriter.createApplication({
@@ -10,6 +10,14 @@ const retrieved: Promise<Application> = underwriter.getApplication("app_123", {
 
 void created;
 void retrieved;
+
+const uploaded: Promise<Document> = underwriter.uploadDocument("app_123", {
+  data: new Blob(["financials"]),
+  filename: "financials.txt",
+  contentType: "text/plain",
+});
+
+void uploaded;
 
 // @ts-expect-error The API key is explicit and required.
 new Underwriter({});
@@ -31,3 +39,9 @@ underwriter.getApplication("app_123", { borrowerName: "Northstar Coffee" });
 
 // @ts-expect-error Request options only expose cancellation.
 underwriter.getApplication("app_123", { timeout: 1000 });
+
+// @ts-expect-error The SDK accepts a Blob boundary, not a filesystem path.
+underwriter.uploadDocument("app_123", "./financials.pdf");
+
+// @ts-expect-error Multipart metadata is required alongside the Blob.
+underwriter.uploadDocument("app_123", { data: new Blob() });

@@ -65,6 +65,74 @@
         "title": "ApplicationStatus",
         "type": "string"
       },
+      "Document": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationId": {
+            "title": "Applicationid",
+            "type": "string"
+          },
+          "contentType": {
+            "title": "Contenttype",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DocumentStatus"
+          }
+        },
+        "required": [
+          "id",
+          "applicationId",
+          "filename",
+          "contentType",
+          "status"
+        ],
+        "title": "Document",
+        "type": "object"
+      },
+      "DocumentEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Document"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DocumentEnvelope",
+        "type": "object"
+      },
+      "DocumentStatus": {
+        "enum": [
+          "uploaded"
+        ],
+        "title": "DocumentStatus",
+        "type": "string"
+      },
+      "DocumentUploadRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "DocumentUploadRequest",
+        "type": "object"
+      },
       "ErrorResponse": {
         "additionalProperties": false,
         "properties": {
@@ -224,6 +292,84 @@
         "summary": "Get an underwriting application",
         "tags": [
           "Applications"
+        ]
+      }
+    },
+    "/api/v1/applications/{id}/documents": {
+      "post": {
+        "description": "Attaches one financial document to an existing application.",
+        "operationId": "uploadDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The bearer credential is missing or invalid."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application does not exist."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The multipart request is invalid."
+          }
+        },
+        "security": [
+          {
+            "KitaBearer": []
+          }
+        ],
+        "summary": "Upload a financial document",
+        "tags": [
+          "Documents"
         ]
       }
     }

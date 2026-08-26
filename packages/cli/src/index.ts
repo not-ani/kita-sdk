@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { Underwriter, UnderwriterError } from "@kita-lab/sdk";
@@ -15,47 +15,73 @@ async function readStandardInput(): Promise<string> {
   return contents;
 }
 
-function inputPath(arguments_: readonly string[]): string | undefined {
-  if (arguments_.length === 0) return undefined;
-  if (arguments_[0] !== "--input") throw new Error("Unexpected command arguments");
-  const path = arguments_[1];
-  if (path === undefined) throw new Error("--input requires a file path");
-  if (arguments_.length !== 2) throw new Error("Unexpected command arguments");
-  return path;
+function contentType(path: string): string {
+  return (
+    {
+      ".csv": "text/csv",
+      ".json": "application/json",
+      ".pdf": "application/pdf",
+      ".txt": "text/plain",
+    }[extname(path).toLowerCase()] ?? "application/octet-stream"
+  );
 }
 
 export async function runCli(arguments_: readonly string[] = process.argv.slice(2)): Promise<number> {
   try {
     const command = arguments_[0];
-    if (command === undefined || !commandDefinitions.some((item) => item.name === command)) {
+    const definition = commandDefinitions.find((item) => item.name === command);
+    if (command === undefined || definition === undefined) {
       throw new Error(`Expected one of: ${commandDefinitions.map((item) => item.name).join(", ")}`);
     }
     const apiKey = process.env.KITA_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
       throw new Error("KITA_API_KEY is required");
     }
-    const definition = commandDefinitions.find((item) => item.name === command);
-    if (definition === undefined) throw new Error(`Unknown command: ${command}`);
-    const commandArguments = arguments_.slice(1);
-    let positionalArguments: readonly string[];
+    let positionals: readonly string[];
     let input: unknown;
-    if (definition.input === null) {
-      if (commandArguments.length !== definition.positional.length) {
-        throw new Error(`Expected ${definition.positional.length} positional arguments`);
+    if (definition.input === "json") {
+      const inputIndex = arguments_.indexOf("--input");
+      const expectedWithoutInput = 1 + definition.pathParameters.length;
+      if (inputIndex === -1) {
+        if (arguments_.length !== expectedWithoutInput) throw new Error("Unexpected command arguments");
+        positionals = arguments_.slice(1);
+        input = JSON.parse(await readStandardInput());
+      } else {
+        const path = arguments_[inputIndex + 1];
+        if (path === undefined) throw new Error("--input requires a file path");
+        if (inputIndex !== expectedWithoutInput || arguments_.length !== expectedWithoutInput + 2) {
+          throw new Error("Unexpected command arguments");
+        }
+        positionals = arguments_.slice(1, inputIndex);
+        input = JSON.parse(await readFile(path, "utf8"));
       }
-      positionalArguments = commandArguments;
+    } else if (definition.input === null) {
+      const expectedArguments = 1 + definition.pathParameters.length;
+      if (arguments_.length !== expectedArguments) {
+        throw new Error(`Expected ${definition.pathParameters.length} positional arguments`);
+      }
+      positionals = arguments_.slice(1);
       input = undefined;
     } else {
-      const path = inputPath(commandArguments);
-      const source = path === undefined ? await readStandardInput() : await readFile(path, "utf8");
-      positionalArguments = [];
-      input = JSON.parse(source);
+      const expectedArguments = 2 + definition.pathParameters.length;
+      if (arguments_.length !== expectedArguments) {
+        throw new Error(`Expected ${command} <${definition.pathParameters.join("> <")}> <file-path>`);
+      }
+      positionals = arguments_.slice(1, -1);
+      const path = arguments_.at(-1);
+      if (path === undefined) throw new Error("A file path is required");
+      const contents = await readFile(path);
+      input = {
+        data: new Blob([Uint8Array.from(contents)]),
+        filename: basename(path),
+        contentType: contentType(path),
+      };
     }
     const client = new Underwriter({
       apiKey,
       ...(process.env.KITA_API_BASE === undefined ? {} : { baseUrl: process.env.KITA_API_BASE }),
     });
-    const result = await executeGeneratedCommand(client, command, positionalArguments, input);
+    const result = await executeGeneratedCommand(client, command, positionals, input);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return 0;
   } catch (error) {

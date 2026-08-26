@@ -4,6 +4,7 @@ type JsonObject = Record<string, unknown>;
 
 export type TypeModel =
   | { kind: "reference"; name: string }
+  | { kind: "binary" }
   | {
       kind: "string";
       enum?: readonly string[];
@@ -43,7 +44,14 @@ export interface OperationModel {
   description: string;
   tag: string;
   pathParameters: readonly PathParameterModel[];
-  request?: { mediaType: "application/json"; schema: TypeModel };
+  request?:
+    | { kind: "json"; mediaType: "application/json"; schema: TypeModel }
+    | {
+        kind: "multipart";
+        mediaType: "multipart/form-data";
+        schema: TypeModel;
+        file: { name: string };
+      };
   success: { status: number; envelope: string; data: TypeModel };
   errors: readonly { status: number; schema: TypeModel }[];
   sdkMethod: string;
@@ -141,6 +149,16 @@ function compileType(document: JsonObject, value: unknown, pointer: string): Typ
       pointer,
       "UNSUPPORTED_SCHEMA_KEYWORD",
     );
+    if (schema.format === "binary") {
+      if (schema.enum !== undefined || schema.minLength !== undefined) {
+        throw new ContractError(
+          "INVALID_BINARY_SCHEMA",
+          pointer,
+          "Binary strings cannot declare enum or minLength",
+        );
+      }
+      return { kind: "binary" };
+    }
     const compiled: {
       kind: "string";
       enum?: readonly string[];
@@ -374,7 +392,7 @@ export function compileOpenApi(value: unknown): ContractModel {
         );
       }
 
-      let request: { mediaType: "application/json"; schema: TypeModel } | undefined;
+      let request: OperationModel["request"];
       if (operation.requestBody !== undefined) {
         const requestBody = objectAt(operation.requestBody, `${pointer}/requestBody`);
         assertKnownKeys(requestBody, ["content", "required"], `${pointer}/requestBody`);
@@ -382,25 +400,61 @@ export function compileOpenApi(value: unknown): ContractModel {
           throw new ContractError("OPTIONAL_REQUEST_BODY", `${pointer}/requestBody/required`, "Expected true");
         }
         const requestContent = objectAt(requestBody.content, `${pointer}/requestBody/content`);
-        if (Object.keys(requestContent).join() !== "application/json") {
+        const mediaTypes = Object.keys(requestContent);
+        if (
+          mediaTypes.length !== 1 ||
+          (mediaTypes[0] !== "application/json" && mediaTypes[0] !== "multipart/form-data")
+        ) {
           throw new ContractError(
             "UNSUPPORTED_REQUEST_MEDIA_TYPE",
             `${pointer}/requestBody/content`,
-            "Expected exactly application/json",
+            "Expected exactly application/json or multipart/form-data",
           );
         }
+        const requestMediaType = mediaTypes[0];
+        if (requestMediaType === undefined) {
+          throw new ContractError(
+            "UNSUPPORTED_REQUEST_MEDIA_TYPE",
+            `${pointer}/requestBody/content`,
+            "Missing media type",
+          );
+        }
+        const requestMediaPointer = `${pointer}/requestBody/content/${requestMediaType.replace("/", "~1")}`;
         const requestMedia = objectAt(
-          requestContent["application/json"],
-          `${pointer}/requestBody/content/application~1json`,
+          requestContent[requestMediaType],
+          requestMediaPointer,
         );
-        assertKnownKeys(requestMedia, ["schema"], `${pointer}/requestBody/content/application~1json`);
+        assertKnownKeys(requestMedia, ["schema"], requestMediaPointer);
         const requestSchema = compileType(
           document,
           requestMedia.schema,
-          `${pointer}/requestBody/content/application~1json/schema`,
+          `${requestMediaPointer}/schema`,
         );
-        expectReference(requestSchema, `${pointer}/requestBody/content/application~1json/schema`);
-        request = { mediaType: "application/json", schema: requestSchema };
+        const requestSchemaName = expectReference(requestSchema, `${requestMediaPointer}/schema`);
+        if (requestMediaType === "application/json") {
+          request = { kind: "json", mediaType: requestMediaType, schema: requestSchema };
+        } else {
+          const multipartSchema = schemaByName.get(requestSchemaName)?.type;
+          if (
+            multipartSchema?.kind !== "object" ||
+            multipartSchema.properties.length !== 1 ||
+            multipartSchema.properties[0]?.name !== "file" ||
+            multipartSchema.properties[0].required !== true ||
+            multipartSchema.properties[0].type.kind !== "binary"
+          ) {
+            throw new ContractError(
+              "INVALID_MULTIPART_REQUEST",
+              `${requestMediaPointer}/schema`,
+              "Expected exactly one required binary field named file",
+            );
+          }
+          request = {
+            kind: "multipart",
+            mediaType: requestMediaType,
+            schema: requestSchema,
+            file: { name: "file" },
+          };
+        }
       }
 
       const responses = objectAt(operation.responses, `${pointer}/responses`);
@@ -533,6 +587,7 @@ export function schemaToJsonSchema(contract: ContractModel, type: TypeModel): Js
     if (schema === undefined) throw new Error(`Missing normalized schema ${type.name}`);
     return schemaToJsonSchema(contract, schema.type);
   }
+  if (type.kind === "binary") return { type: "string", format: "binary" };
   if (type.kind === "string") {
     return {
       type: "string",
