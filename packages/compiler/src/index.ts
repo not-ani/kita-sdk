@@ -38,12 +38,19 @@ export interface PathParameterModel {
   type: TypeModel;
 }
 
+export interface AuthenticationModel {
+  name: string;
+  type: "http";
+  scheme: "bearer";
+}
+
 export interface OperationModel {
   operationId: string;
   method: "GET" | "POST";
   path: string;
   description: string;
   tag: string;
+  authentication: AuthenticationModel;
   pathParameters: readonly PathParameterModel[];
   request?:
     | { kind: "json"; mediaType: "application/json"; schema: TypeModel }
@@ -333,6 +340,11 @@ export function compileOpenApi(value: unknown): ContractModel {
       "Expected HTTP bearer authentication",
     );
   }
+  const authentication: AuthenticationModel = {
+    name: "KitaBearer",
+    type: "http",
+    scheme: "bearer",
+  };
 
   const operations: OperationModel[] = [];
   const operationIds = new Set<string>();
@@ -619,6 +631,7 @@ export function compileOpenApi(value: unknown): ContractModel {
         path,
         description,
         tag,
+        authentication,
         pathParameters,
         ...(request === undefined ? {} : { request }),
         success: { status: Number(successCode), envelope: envelopeName, data: dataProperty.type },

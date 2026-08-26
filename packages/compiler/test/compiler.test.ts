@@ -44,6 +44,7 @@ describe("the supported contract", () => {
         path: "/api/v1/applications",
         description: "Creates an application for a named borrower.",
         tag: "Applications",
+        authentication: { name: "KitaBearer", type: "http", scheme: "bearer" },
         pathParameters: [],
         request: {
           kind: "json",
@@ -69,6 +70,7 @@ describe("the supported contract", () => {
         path: "/api/v1/applications/{id}",
         description: "Retrieves an application by identifier.",
         tag: "Applications",
+        authentication: { name: "KitaBearer", type: "http", scheme: "bearer" },
         pathParameters: [
           {
             name: "id",
@@ -95,6 +97,7 @@ describe("the supported contract", () => {
         path: "/api/v1/applications/{id}/assessment/run",
         description: "Starts a durable assessment for an application with an uploaded document.",
         tag: "Assessments",
+        authentication: { name: "KitaBearer", type: "http", scheme: "bearer" },
         pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
         success: {
           status: 202,
@@ -117,6 +120,7 @@ describe("the supported contract", () => {
         path: "/api/v1/applications/{id}/credit",
         description: "Retrieves the deterministic credit picture after assessment succeeds.",
         tag: "Assessments",
+        authentication: { name: "KitaBearer", type: "http", scheme: "bearer" },
         pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
         success: {
           status: 200,
@@ -139,6 +143,7 @@ describe("the supported contract", () => {
         path: "/api/v1/applications/{id}/documents",
         description: "Attaches one financial document to an existing application.",
         tag: "Documents",
+        authentication: { name: "KitaBearer", type: "http", scheme: "bearer" },
         pathParameters: [{ name: "id", type: { kind: "string" } }],
         request: {
           kind: "multipart",
@@ -166,6 +171,7 @@ describe("the supported contract", () => {
         path: "/api/v1/applications/{id}/memo",
         description: "Retrieves the deterministic credit memo after generation succeeds.",
         tag: "Memos",
+        authentication: { name: "KitaBearer", type: "http", scheme: "bearer" },
         pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
         success: {
           status: 200,
@@ -188,6 +194,7 @@ describe("the supported contract", () => {
         path: "/api/v1/applications/{id}/memo/generate",
         description: "Starts durable memo generation after the credit picture is ready.",
         tag: "Memos",
+        authentication: { name: "KitaBearer", type: "http", scheme: "bearer" },
         pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
         success: {
           status: 202,
@@ -210,6 +217,7 @@ describe("the supported contract", () => {
         path: "/api/v1/operations/{id}",
         description: "Retrieves the current state of a durable operation.",
         tag: "Operations",
+        authentication: { name: "KitaBearer", type: "http", scheme: "bearer" },
         pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
         success: {
           status: 200,
@@ -352,6 +360,45 @@ describe("the supported contract", () => {
       );
       expect(contents.endsWith("\n")).toBe(true);
     }
+    expect([...first.keys()]).toEqual([
+      "packages/sdk/src/generated.ts",
+      "packages/cli/src/generated.ts",
+      "packages/mcp/src/generated.ts",
+      "generated/reference/operations.md",
+      "generated/reference/sdk.md",
+      "generated/reference/cli.md",
+      "generated/reference/mcp.md",
+    ]);
+    for (const path of [
+      "generated/reference/operations.md",
+      "generated/reference/sdk.md",
+      "generated/reference/cli.md",
+      "generated/reference/mcp.md",
+    ]) {
+      const reference = first.get(path);
+      expect(reference).toBeDefined();
+      for (const operation of model.operations) {
+        const surfaceName =
+          path.endsWith("sdk.md")
+            ? operation.sdkMethod
+            : path.endsWith("cli.md")
+              ? operation.cliCommand
+              : path.endsWith("mcp.md")
+                ? operation.mcpTool
+                : operation.operationId;
+        expect(reference).toContain(surfaceName);
+      }
+    }
+    expect(first.get("generated/reference/operations.md")).toContain("## Component schemas");
+    expect(first.get("generated/reference/operations.md")).toContain("`KitaBearer` HTTP bearer");
+    expect(first.get("generated/reference/sdk.md")).toContain("options?: RequestOptions");
+    expect(first.get("generated/reference/sdk.md")).toContain("throws `UnderwriterError`");
+    expect(first.get("generated/reference/cli.md")).toContain("`KITA_API_KEY`");
+    expect(first.get("generated/reference/cli.md")).toContain("standard input");
+    expect(first.get("generated/reference/cli.md")).toContain("standard error and exit nonzero");
+    expect(first.get("generated/reference/mcp.md")).toContain("local stdio transport only");
+    expect(first.get("generated/reference/mcp.md")).toContain("canonical padded base64");
+    expect(first.get("generated/reference/mcp.md")).toContain("`structuredContent`");
   });
 
   test("rejects unresolved references with an exact contract location", async () => {

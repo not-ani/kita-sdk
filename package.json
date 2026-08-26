@@ -21,7 +21,8 @@
     "test:sdk": "bun test packages/sdk/test",
     "test:e2e": "bun test tests/tracer.e2e.test.ts",
     "typecheck:tests": "tsc --project packages/sdk/tsconfig.type-tests.json --pretty false",
-    "verify": "bun install --frozen-lockfile && uv sync --project mock --frozen && bun run test:python && bun run contract:check && bun run generate:check && bun run build && bun run typecheck:tests && bun run test:compiler && bun run test:sdk && bun run test:e2e"
+    "typecheck:docs": "tsc --project examples/tsconfig.json --pretty false",
+    "verify": "bun install --frozen-lockfile && uv sync --project mock --frozen && bun run test:python && bun run contract:check && bun run generate:check && bun run build && bun run typecheck:tests && bun run typecheck:docs && bun run test:compiler && bun run test:sdk && bun run test:e2e"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.17.5",

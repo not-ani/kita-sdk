@@ -406,23 +406,129 @@ ${cases}
 `;
 }
 
-function renderReference(contract: ContractModel): string {
+function renderOperationReference(contract: ContractModel): string {
   const operations = contract.operations
     .map(
       (operation) => `## \`${operation.operationId}\`
 
 ${operation.description}
 
-| Surface | Generated interface |
+| Fact | Contract value |
 | --- | --- |
-| HTTP | \`${operation.method} ${operation.path}\` → \`${operation.success.status}\` |
-| SDK | \`underwriter.${operation.sdkMethod}(${[
-        ...operation.pathParameters.map((parameter) => parameter.name),
-        ...(operation.request === undefined
-          ? []
-          : [operation.request.kind === "json" ? "input" : "file"]),
-      ].join(", ")})\` |
-| CLI | \`kita-underwriter ${operation.cliCommand}${operation.pathParameters
+| HTTP | \`${operation.method} ${operation.path}\` |
+| Tag | \`${operation.tag}\` |
+| Authentication | \`${operation.authentication.name}\` ${operation.authentication.type.toUpperCase()} ${operation.authentication.scheme} |
+| Path inputs | ${
+        operation.pathParameters.length === 0
+          ? "None"
+          : operation.pathParameters
+              .map((parameter) => `\`${parameter.name}: ${renderType(parameter.type)}\` (required)`)
+              .join(", ")
+      } |
+| Request | ${
+        operation.request === undefined
+          ? "No body"
+          : `\`${operation.request.mediaType}\` as \`${renderType(operation.request.schema)}\``
+      } |
+| Success | \`${operation.success.status}\` \`${operation.success.envelope}\`; consumer result \`${renderType(operation.success.data)}\` |
+| Errors | ${operation.errors
+        .map((error) => `\`${error.status} ${renderType(error.schema)}\``)
+        .join(", ")} |
+`,
+    )
+    .join("\n");
+  const schemas = contract.schemas
+    .map((schema) => `### \`${schema.name}\`
+
+Consumer type:
+
+\`\`\`ts
+${schema.type.kind === "object" ? `interface ${schema.name} ${renderType(schema.type)}` : `type ${schema.name} = ${renderType(schema.type)}`}
+\`\`\`
+
+Normalized JSON Schema:
+
+\`\`\`json
+${JSON.stringify(schemaToJsonSchema(contract, schema.type), null, 2)}
+\`\`\`
+`)
+    .join("\n");
+  return `<!-- ${sourceHeader} -->
+
+# Generated operation reference
+
+These HTTP facts and schemas are projected from the normalized operation model. JSON successes use the named \`{ data }\` envelope; errors use the direct \`ErrorResponse\` shape.
+
+${operations}
+## Component schemas
+
+${schemas}`;
+}
+
+function sdkArguments(operation: OperationModel): string[] {
+  return [
+    ...operation.pathParameters.map(
+      (parameter) => `${parameter.name}: ${renderType(parameter.type)}`,
+    ),
+    ...(operation.request === undefined
+      ? []
+      : [
+          operation.request.kind === "json"
+            ? `input: ${renderType(operation.request.schema)}`
+            : "file: FileInput",
+        ]),
+    "options?: RequestOptions",
+  ];
+}
+
+function renderSdkReference(contract: ContractModel): string {
+  const methods = contract.operations
+    .map(
+      (operation) => `## \`${operation.sdkMethod}\`
+
+${operation.description}
+
+\`\`\`ts
+underwriter.${operation.sdkMethod}(${sdkArguments(operation).join(", ")}): Promise<${renderType(operation.success.data)}>
+\`\`\`
+
+- Positional inputs: ${
+        operation.pathParameters.length === 0
+          ? "none"
+          : operation.pathParameters.map((parameter) => `\`${parameter.name}\``).join(", ")
+      }.
+- Request input: ${
+        operation.request === undefined
+          ? "none"
+          : operation.request.kind === "json"
+            ? `required \`${renderType(operation.request.schema)}\` value`
+            : "required `FileInput` value (`data`, `filename`, and `contentType`)"
+      }.
+- Request options: optional \`RequestOptions\` containing only \`signal?: AbortSignal\`.
+- Return: unwrapped \`${renderType(operation.success.data)}\`.
+`,
+    )
+    .join("\n");
+  return `<!-- ${sourceHeader} -->
+
+# Generated SDK reference
+
+Construct \`Underwriter\` with an explicit \`apiKey\`; \`baseUrl\` and an injected \`fetch\` are optional. The SDK reads no environment variables and owns only authentication, HTTP serialization, decoding, and envelope unwrapping.
+
+For a declared non-success HTTP response, every method throws \`UnderwriterError\` with \`status\` and the parsed \`{ code, message }\` body. Native fetch and abort failures remain unchanged. No method retries, polls, caches, persists, or orchestrates another method.
+
+${methods}`;
+}
+
+function renderCliReference(contract: ContractModel): string {
+  const commands = contract.operations
+    .map(
+      (operation) => `## \`${operation.cliCommand}\`
+
+${operation.description}
+
+\`\`\`text
+kita-underwriter ${operation.cliCommand}${operation.pathParameters
         .map((parameter) => ` <${parameter.name}>`)
         .join("")}${
         operation.request === undefined
@@ -430,25 +536,57 @@ ${operation.description}
           : operation.request.kind === "json"
             ? " [--input <path>]"
             : " <file-path>"
-      }\` |
-| MCP | \`${operation.mcpTool}\` |
-
-- Authentication: HTTP bearer credential supplied by adapter configuration.
-- Request media type: ${
-        operation.request === undefined ? "none." : `\`${operation.request.mediaType}\`.`
       }
-${operation.request?.kind === "multipart" ? "- SDK file value: `{ data: Blob, filename: string, contentType: string }`.\n- MCP file value: `{ filename: string, contentType: string, base64: string }` using canonical padded base64.\n" : ""}- Consumer result: unwrapped \`${renderType(operation.success.data)}\`.
-- Declared errors: ${operation.errors.map((error) => `\`${error.status}\``).join(", ")}.
+\`\`\`
+
+- Positional arguments: ${
+        [
+          ...operation.pathParameters.map((parameter) => `\`${parameter.name}\``),
+          ...(operation.request?.kind === "multipart" ? ["`file-path`"] : []),
+        ].join(", ") || "none"
+      }.
+- Structured input: ${
+        operation.request?.kind === "json"
+          ? `\`${renderType(operation.request.schema)}\` JSON from \`--input <path>\`, or from standard input when \`--input\` is omitted`
+          : "none"
+      }.
+- Output: unwrapped \`${renderType(operation.success.data)}\` as one JSON value on standard output.
 `,
     )
     .join("\n");
   return `<!-- ${sourceHeader} -->
 
-# Generated operation reference
+# Generated CLI reference
 
-All surfaces below are projections of the same normalized operation model.
+The process requires \`KITA_API_KEY\` and optionally reads \`KITA_API_BASE\`. There is no credential argument. Successful commands write JSON to standard output and exit zero. Failures write a \`{ code, message }\` JSON value to standard error and exit nonzero.
 
-${operations}`;
+${commands}`;
+}
+
+function renderMcpReference(contract: ContractModel): string {
+  const tools = contract.operations
+    .map(
+      (operation) => `## \`${operation.mcpTool}\`
+
+${operation.description}
+
+Input schema:
+
+\`\`\`json
+${JSON.stringify(operationInputSchema(contract, operation), null, 2)}
+\`\`\`
+
+- Result: unwrapped \`${renderType(operation.success.data)}\` in \`structuredContent\` (also mirrored as JSON text).
+${operation.request?.kind === "multipart" ? "- Binary input: `file.base64` is the canonical padded base64 representation; `file.filename` and `file.contentType` are required.\n" : ""}`,
+    )
+    .join("\n");
+  return `<!-- ${sourceHeader} -->
+
+# Generated MCP reference
+
+The server uses local stdio transport only. Its process requires \`KITA_API_KEY\` and optionally reads \`KITA_API_BASE\`; credentials are process configuration and never appear in a tool input schema. Invalid inputs and upstream failures return MCP tool errors. The server does not poll, retry, orchestrate, or manage sessions.
+
+${tools}`;
 }
 
 export function generateArtifacts(contract: ContractModel): ReadonlyMap<string, string> {
@@ -456,7 +594,10 @@ export function generateArtifacts(contract: ContractModel): ReadonlyMap<string, 
     ["packages/sdk/src/generated.ts", renderSdk(contract)],
     ["packages/cli/src/generated.ts", renderCli(contract)],
     ["packages/mcp/src/generated.ts", renderMcp(contract)],
-    ["generated/reference/operations.md", renderReference(contract)],
+    ["generated/reference/operations.md", renderOperationReference(contract)],
+    ["generated/reference/sdk.md", renderSdkReference(contract)],
+    ["generated/reference/cli.md", renderCliReference(contract)],
+    ["generated/reference/mcp.md", renderMcpReference(contract)],
   ]);
 }
 

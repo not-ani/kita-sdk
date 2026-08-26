@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "kita-underwriter-lab": {
+      "command": "node",
+      "args": ["/absolute/path/to/kita/packages/mcp/dist/index.js"],
+      "env": {
+        "KITA_API_KEY": "${KITA_API_KEY}",
+        "KITA_API_BASE": "http://127.0.0.1:8000"
+      }
+    }
+  }
+}
