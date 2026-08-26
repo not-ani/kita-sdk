@@ -40,6 +40,16 @@
       "name": "@kita-lab/sdk",
       "version": "0.0.0",
     },
+    "tests/package-consumer": {
+      "name": "@kita-lab/package-consumer-test",
+      "version": "0.0.0",
+      "dependencies": {
+        "@kita-lab/cli": "workspace:*",
+        "@kita-lab/compiler": "workspace:*",
+        "@kita-lab/mcp": "workspace:*",
+        "@kita-lab/sdk": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@kita-lab/cli": ["@kita-lab/cli@workspace:packages/cli"],
@@ -47,6 +57,8 @@
     "@kita-lab/compiler": ["@kita-lab/compiler@workspace:packages/compiler"],
 
     "@kita-lab/mcp": ["@kita-lab/mcp@workspace:packages/mcp"],
+
+    "@kita-lab/package-consumer-test": ["@kita-lab/package-consumer-test@workspace:tests/package-consumer"],
 
     "@kita-lab/sdk": ["@kita-lab/sdk@workspace:packages/sdk"],
 

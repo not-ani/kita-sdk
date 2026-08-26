@@ -1,0 +1,12 @@
+{
+  "name": "@kita-lab/package-consumer-test",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@kita-lab/cli": "workspace:*",
+    "@kita-lab/compiler": "workspace:*",
+    "@kita-lab/mcp": "workspace:*",
+    "@kita-lab/sdk": "workspace:*"
+  }
+}

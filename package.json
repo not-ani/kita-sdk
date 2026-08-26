@@ -8,7 +8,8 @@
     "node": ">=20"
   },
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "tests/package-consumer"
   ],
   "scripts": {
     "build": "tsc --build --pretty false",
@@ -21,8 +22,9 @@
     "test:sdk": "bun test packages/sdk/test",
     "test:e2e": "bun test tests/tracer.e2e.test.ts",
     "typecheck:tests": "tsc --project packages/sdk/tsconfig.type-tests.json --pretty false",
+    "typecheck:packages": "tsc --project tests/package-consumer/tsconfig.json --pretty false",
     "typecheck:docs": "tsc --project examples/tsconfig.json --pretty false",
-    "verify": "bun install --frozen-lockfile && uv sync --project mock --frozen && bun run test:python && bun run contract:check && bun run generate:check && bun run build && bun run typecheck:tests && bun run typecheck:docs && bun run test:compiler && bun run test:sdk && bun run test:e2e"
+    "verify": "node scripts/verify.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.17.5",
