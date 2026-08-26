@@ -1,12 +1,21 @@
 {
-  "name": "kita",
-  "module": "index.ts",
-  "type": "module",
+  "name": "kita-underwriter-sdk-lab",
+  "version": "0.0.0",
   "private": true,
-  "devDependencies": {
-    "@types/bun": "latest"
+  "type": "module",
+  "packageManager": "bun@1.3.10",
+  "engines": {
+    "node": ">=20"
   },
-  "peerDependencies": {
-    "typescript": "^5"
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc --build --pretty false",
+    "verify": "bun install --frozen-lockfile && uv run --project mock --frozen python -c \"import fastapi, uvicorn\" && bun run build"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.10",
+    "typescript": "5.9.3"
   }
 }

@@ -1,35 +1,36 @@
-# dependencies (bun install)
-node_modules
-.reference
+# Installed dependencies and virtual environments
+node_modules/
+.venv/
 
-# output
-out
-dist
-*.tgz
+# Local reference repositories
+.reference/
+.references/
 
-# code coverage
-coverage
-*.lcov
-
-# logs
-logs
-_.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
-
-# dotenv environment variable files
+# Local secrets (safe examples remain committed)
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env.*
+!.env.example
 
-# caches
-.eslintcache
-.cache
+# Build and test output
+dist/
+out/
+coverage/
+*.lcov
+*.tgz
 *.tsbuildinfo
 
-# IntelliJ based IDEs
-.idea
+# Tool and language caches
+__pycache__/
+*.py[cod]
+.cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.eslintcache
 
-# Finder (MacOS) folder config
+# Logs and local editor state
+logs/
+*.log
+.idea/
+.vscode/
 .DS_Store

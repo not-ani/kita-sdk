@@ -3,24 +3,48 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "kita",
+      "name": "kita-underwriter-sdk-lab",
       "devDependencies": {
-        "@types/bun": "latest",
+        "@types/node": "20.19.10",
+        "typescript": "5.9.3",
       },
-      "peerDependencies": {
-        "typescript": "^5",
+    },
+    "packages/cli": {
+      "name": "@kita-lab/cli",
+      "version": "0.0.0",
+      "bin": {
+        "kita-underwriter": "./dist/index.js",
       },
+    },
+    "packages/compiler": {
+      "name": "@kita-lab/compiler",
+      "version": "0.0.0",
+    },
+    "packages/mcp": {
+      "name": "@kita-lab/mcp",
+      "version": "0.0.0",
+      "bin": {
+        "kita-underwriter-mcp": "./dist/index.js",
+      },
+    },
+    "packages/sdk": {
+      "name": "@kita-lab/sdk",
+      "version": "0.0.0",
     },
   },
   "packages": {
-    "@types/bun": ["@types/bun@1.4.0", "", { "dependencies": { "bun-types": "1.4.0" } }, "sha512-K+lZULY23vRgK/CfTjFIV+tyifaNdSMlPh9j+6mQ/cLfpOznLyAuzgV/JQysyECpkBQLVMSyvjlr2fBUSA9wFQ=="],
+    "@kita-lab/cli": ["@kita-lab/cli@workspace:packages/cli"],
 
-    "@types/node": ["@types/node@26.3.0", "", { "dependencies": { "undici-types": "~8.3.0" } }, "sha512-L3fgrnchriRC2ExBflb8j4uZZURHZfQsmQeyVzhjcHW4kkwVyo8/0h1B2MVzMTrYUJYu6G7EWs14hW/L9putqw=="],
+    "@kita-lab/compiler": ["@kita-lab/compiler@workspace:packages/compiler"],
 
-    "bun-types": ["bun-types@1.4.0", "", { "dependencies": { "@types/node": "*" } }, "sha512-iIKw23BspnQQYd3prITOBxeUsxBHnwzX6YJfGMuNOZzeNcMmVqzIIVGRm1l69ogaPQmb4wB6BN8mA5bE9YuC5Q=="],
+    "@kita-lab/mcp": ["@kita-lab/mcp@workspace:packages/mcp"],
+
+    "@kita-lab/sdk": ["@kita-lab/sdk@workspace:packages/sdk"],
+
+    "@types/node": ["@types/node@20.19.10", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-iAFpG6DokED3roLSP0K+ybeDdIX6Bc0Vd3mLW5uDqThPWtNos3E+EqOM11mPQHKzfWHqEBuLjIlsBQQ8CsISmQ=="],
 
     "typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
 
-    "undici-types": ["undici-types@8.3.0", "", {}, "sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ=="],
+    "undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
   }
 }
