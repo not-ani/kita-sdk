@@ -12,7 +12,7 @@ import {
   StdioClientTransport,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { Underwriter } from "../packages/sdk/src/index.js";
+import { Underwriter, UnderwriterError } from "../packages/sdk/src/index.js";
 
 const apiKey = "ticket-02-e2e-key";
 let mock: ChildProcess;
@@ -84,6 +84,23 @@ describe("generated create-application interfaces", () => {
     expect(application.id).toStartWith("app_");
   });
 
+  test("the generated SDK exposes the shared missing-application error", async () => {
+    try {
+      await new Underwriter({ apiKey, baseUrl }).uploadDocument("app_missing", {
+        data: new Blob(["financials"]),
+        filename: "financials.txt",
+        contentType: "text/plain",
+      });
+      throw new Error("Expected upload to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(UnderwriterError);
+      expect(error).toMatchObject({
+        status: 404,
+        body: { code: "not_found", message: "Application not found" },
+      });
+    }
+  });
+
   test("the generated CLI accepts stdin and emits only the unwrapped JSON value", async () => {
     const child = spawn("node", ["packages/cli/dist/index.js", "create-application"], {
       stdio: ["pipe", "pipe", "pipe"],
@@ -134,6 +151,62 @@ describe("generated create-application interfaces", () => {
     }
   });
 
+  test("the generated CLI reads a positional file and uploads it", async () => {
+    const application = await new Underwriter({ apiKey, baseUrl }).createApplication({
+      borrowerName: "CLI Upload Borrower",
+    });
+    const directory = await mkdtemp(join(tmpdir(), "kita-ticket-04-"));
+    const documentPath = join(directory, "statements.pdf");
+    try {
+      await writeFile(documentPath, "%PDF-cli-financials");
+      const child = spawn(
+        "node",
+        ["packages/cli/dist/index.js", "upload-document", application.id, documentPath],
+        {
+          stdio: ["ignore", "pipe", "pipe"],
+          env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+        },
+      );
+      const [stdout, stderr, [code]] = (await Promise.all([
+        new Response(child.stdout as never).text(),
+        new Response(child.stderr as never).text(),
+        once(child, "exit"),
+      ])) as [string, string, [number]];
+
+      expect(code).toBe(0);
+      expect(stderr).toBe("");
+      expect(JSON.parse(stdout)).toMatchObject({
+        applicationId: application.id,
+        filename: "statements.pdf",
+        contentType: "application/pdf",
+        status: "uploaded",
+      });
+    } finally {
+      await rm(directory, { recursive: true });
+    }
+  });
+
+  test("the generated CLI rejects an unreadable file before making an HTTP request", async () => {
+    const child = spawn(
+      "node",
+      ["packages/cli/dist/index.js", "upload-document", "app_missing", "/does/not/exist.pdf"],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+      },
+    );
+    const [stdout, stderr, [code]] = (await Promise.all([
+      new Response(child.stdout as never).text(),
+      new Response(child.stderr as never).text(),
+      once(child, "exit"),
+    ])) as [string, string, [number]];
+
+    expect(code).toBe(1);
+    expect(stdout).toBe("");
+    expect(JSON.parse(stderr)).toMatchObject({ code: "cli_error" });
+    expect(stderr).not.toContain("not_found");
+  });
+
   test("the generated MCP tool validates input and returns structured domain data", async () => {
     const client = new Client({ name: "ticket-02-test", version: "0.0.0" });
     const transport = new StdioClientTransport({
@@ -149,7 +222,7 @@ describe("generated create-application interfaces", () => {
     await client.connect(transport);
 
     const tools = await client.listTools();
-    expect(tools.tools).toHaveLength(1);
+    expect(tools.tools).toHaveLength(2);
     expect(tools.tools[0]).toMatchObject({
       name: "create_application",
       inputSchema: {
@@ -176,6 +249,57 @@ describe("generated create-application interfaces", () => {
     expect(result.structuredContent).toMatchObject({
       borrowerName: "MCP Borrower",
       status: "created",
+    });
+
+    const uploadTool = tools.tools.find((tool) => tool.name === "upload_document");
+    expect(uploadTool?.inputSchema).toMatchObject({
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "file"],
+      properties: {
+        id: { type: "string" },
+        file: {
+          type: "object",
+          additionalProperties: false,
+          required: ["filename", "contentType", "base64"],
+        },
+      },
+    });
+
+    const invalidUpload = await client.callTool({
+      name: "upload_document",
+      arguments: {
+        id: "app_missing",
+        file: {
+          filename: "statements.pdf",
+          contentType: "application/pdf",
+          base64: "not base64",
+        },
+      },
+    });
+    expect(invalidUpload.isError).toBe(true);
+    expect(invalidUpload.content).toEqual([
+      expect.objectContaining({ type: "text", text: expect.stringContaining("pattern") }),
+    ]);
+
+    const application = result.structuredContent as { id: string };
+    const uploaded = await client.callTool({
+      name: "upload_document",
+      arguments: {
+        id: application.id,
+        file: {
+          filename: "statements.pdf",
+          contentType: "application/pdf",
+          base64: Buffer.from("%PDF-mcp-financials").toString("base64"),
+        },
+      },
+    });
+    expect(uploaded.isError).not.toBe(true);
+    expect(uploaded.structuredContent).toMatchObject({
+      applicationId: application.id,
+      filename: "statements.pdf",
+      contentType: "application/pdf",
+      status: "uploaded",
     });
 
     await client.close();

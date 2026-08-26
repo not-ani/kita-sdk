@@ -8,7 +8,7 @@ async function goldenContract(): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile("contracts/golden.openapi.json", "utf8")) as Record<string, unknown>;
 }
 
-describe("the supported create-application contract", () => {
+describe("the supported contract", () => {
   test("normalizes every consumer fact once", async () => {
     const model = compileOpenApi(await goldenContract());
 
@@ -19,7 +19,9 @@ describe("the supported create-application contract", () => {
         path: "/api/v1/applications",
         description: "Creates an application for a named borrower.",
         tag: "Applications",
+        pathParameters: [],
         request: {
+          kind: "json",
           mediaType: "application/json",
           schema: { kind: "reference", name: "ApplicationCreateRequest" },
         },
@@ -36,11 +38,54 @@ describe("the supported create-application contract", () => {
         cliCommand: "create-application",
         mcpTool: "create_application",
       },
+      {
+        operationId: "uploadDocument",
+        method: "POST",
+        path: "/api/v1/applications/{id}/documents",
+        description: "Attaches one financial document to an existing application.",
+        tag: "Documents",
+        pathParameters: [{ name: "id", type: { kind: "string" } }],
+        request: {
+          kind: "multipart",
+          mediaType: "multipart/form-data",
+          schema: { kind: "reference", name: "DocumentUploadRequest" },
+          file: { name: "file" },
+        },
+        success: {
+          status: 201,
+          envelope: "DocumentEnvelope",
+          data: { kind: "reference", name: "Document" },
+        },
+        errors: [
+          { status: 401, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 404, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 422, schema: { kind: "reference", name: "ErrorResponse" } },
+        ],
+        sdkMethod: "uploadDocument",
+        cliCommand: "upload-document",
+        mcpTool: "upload_document",
+      },
     ]);
     expect(model.schemas.find((schema) => schema.name === "ApplicationStatus")?.type).toEqual({
       kind: "string",
       enum: ["created"],
     });
+  });
+
+  test("rejects multipart bodies that do not contain exactly one required binary file", async () => {
+    const document = await goldenContract();
+    const components = document.components as Record<string, Record<string, unknown>>;
+    const schemas = components.schemas as Record<string, Record<string, unknown>>;
+    const upload = schemas.DocumentUploadRequest as Record<string, unknown>;
+    upload.required = [];
+
+    expect(() => compileOpenApi(document)).toThrow(
+      new ContractError(
+        "INVALID_MULTIPART_REQUEST",
+        "/paths//api/v1/applications/{id}/documents/post/requestBody/content/multipart~1form-data/schema",
+        "Expected exactly one required binary field named file",
+      ),
+    );
   });
 
   test("generates byte-identical headed artifacts", async () => {

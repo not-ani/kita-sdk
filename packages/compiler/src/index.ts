@@ -4,6 +4,7 @@ type JsonObject = Record<string, unknown>;
 
 export type TypeModel =
   | { kind: "reference"; name: string }
+  | { kind: "binary" }
   | {
       kind: "string";
       enum?: readonly string[];
@@ -37,7 +38,15 @@ export interface OperationModel {
   path: string;
   description: string;
   tag: string;
-  request: { mediaType: "application/json"; schema: TypeModel };
+  pathParameters: readonly { name: string; type: TypeModel }[];
+  request:
+    | { kind: "json"; mediaType: "application/json"; schema: TypeModel }
+    | {
+        kind: "multipart";
+        mediaType: "multipart/form-data";
+        schema: TypeModel;
+        file: { name: string };
+      };
   success: { status: number; envelope: string; data: TypeModel };
   errors: readonly { status: number; schema: TypeModel }[];
   sdkMethod: string;
@@ -135,6 +144,16 @@ function compileType(document: JsonObject, value: unknown, pointer: string): Typ
       pointer,
       "UNSUPPORTED_SCHEMA_KEYWORD",
     );
+    if (schema.format === "binary") {
+      if (schema.enum !== undefined || schema.minLength !== undefined) {
+        throw new ContractError(
+          "INVALID_BINARY_SCHEMA",
+          pointer,
+          "Binary strings cannot declare enum or minLength",
+        );
+      }
+      return { kind: "binary" };
+    }
     const compiled: {
       kind: "string";
       enum?: readonly string[];
@@ -266,7 +285,16 @@ export function compileOpenApi(value: unknown): ContractModel {
       const operation = objectAt(pathItem[method], pointer);
       assertKnownKeys(
         operation,
-        ["description", "operationId", "requestBody", "responses", "security", "summary", "tags"],
+        [
+          "description",
+          "operationId",
+          "parameters",
+          "requestBody",
+          "responses",
+          "security",
+          "summary",
+          "tags",
+        ],
         pointer,
       );
       const operationId = stringAt(operation.operationId, `${pointer}/operationId`);
@@ -292,33 +320,116 @@ export function compileOpenApi(value: unknown): ContractModel {
         throw new ContractError("AMBIGUOUS_AUTH", `${pointer}/security`, "Expected KitaBearer only");
       }
 
+      const pathParameterNames = [...path.matchAll(/\{([^{}]+)\}/g)].map((match) => match[1]);
+      if (pathParameterNames.some((name) => name === undefined)) {
+        throw new ContractError("INVALID_PATH_TEMPLATE", pointer, "Invalid path parameter");
+      }
+      const parameterValues = operation.parameters ?? [];
+      if (!Array.isArray(parameterValues)) {
+        throw new ContractError("INVALID_PATH_PARAMETER", `${pointer}/parameters`, "Expected an array");
+      }
+      const parametersByName = new Map<string, { name: string; type: TypeModel }>();
+      parameterValues.forEach((value, index) => {
+        const parameterPointer = `${pointer}/parameters/${index}`;
+        const parameter = objectAt(value, parameterPointer);
+        assertKnownKeys(parameter, ["in", "name", "required", "schema"], parameterPointer);
+        const name = stringAt(parameter.name, `${parameterPointer}/name`);
+        if (parameter.in !== "path" || parameter.required !== true) {
+          throw new ContractError(
+            "UNSUPPORTED_PARAMETER",
+            parameterPointer,
+            "Expected a required path parameter",
+          );
+        }
+        const parameterType = compileType(document, parameter.schema, `${parameterPointer}/schema`);
+        if (parameterType.kind !== "string") {
+          throw new ContractError(
+            "UNSUPPORTED_PARAMETER",
+            `${parameterPointer}/schema`,
+            "Path parameters must be strings",
+          );
+        }
+        if (parametersByName.has(name)) {
+          throw new ContractError("DUPLICATE_PARAMETER", parameterPointer, name);
+        }
+        parametersByName.set(name, { name, type: parameterType });
+      });
+      if (
+        parametersByName.size !== pathParameterNames.length ||
+        pathParameterNames.some((name) => name === undefined || !parametersByName.has(name))
+      ) {
+        throw new ContractError(
+          "INVALID_PATH_PARAMETER",
+          `${pointer}/parameters`,
+          "Path template and declared parameters must match",
+        );
+      }
+      const pathParameters = pathParameterNames.map((name) => {
+        const parameter = name === undefined ? undefined : parametersByName.get(name);
+        if (parameter === undefined) {
+          throw new ContractError("INVALID_PATH_PARAMETER", `${pointer}/parameters`, "Missing parameter");
+        }
+        return parameter;
+      });
+
       const requestBody = objectAt(operation.requestBody, `${pointer}/requestBody`);
       assertKnownKeys(requestBody, ["content", "required"], `${pointer}/requestBody`);
       if (requestBody.required !== true) {
         throw new ContractError("OPTIONAL_REQUEST_BODY", `${pointer}/requestBody/required`, "Expected true");
       }
       const requestContent = objectAt(requestBody.content, `${pointer}/requestBody/content`);
-      if (Object.keys(requestContent).join() !== "application/json") {
+      const mediaTypes = Object.keys(requestContent);
+      if (
+        mediaTypes.length !== 1 ||
+        (mediaTypes[0] !== "application/json" && mediaTypes[0] !== "multipart/form-data")
+      ) {
         throw new ContractError(
           "UNSUPPORTED_REQUEST_MEDIA_TYPE",
           `${pointer}/requestBody/content`,
-          "Expected exactly application/json",
+          "Expected exactly application/json or multipart/form-data",
         );
       }
+      const requestMediaType = mediaTypes[0];
+      if (requestMediaType === undefined) {
+        throw new ContractError("UNSUPPORTED_REQUEST_MEDIA_TYPE", `${pointer}/requestBody/content`, "Missing media type");
+      }
       const requestMedia = objectAt(
-        requestContent["application/json"],
-        `${pointer}/requestBody/content/application~1json`,
+        requestContent[requestMediaType],
+        `${pointer}/requestBody/content/${requestMediaType.replace("/", "~1")}`,
       );
-      assertKnownKeys(requestMedia, ["schema"], `${pointer}/requestBody/content/application~1json`);
+      const requestMediaPointer = `${pointer}/requestBody/content/${requestMediaType.replace("/", "~1")}`;
+      assertKnownKeys(requestMedia, ["schema"], requestMediaPointer);
       const requestSchema = compileType(
         document,
         requestMedia.schema,
-        `${pointer}/requestBody/content/application~1json/schema`,
+        `${requestMediaPointer}/schema`,
       );
-      expectReference(
-        requestSchema,
-        `${pointer}/requestBody/content/application~1json/schema`,
-      );
+      const requestSchemaName = expectReference(requestSchema, `${requestMediaPointer}/schema`);
+      let compiledRequest: OperationModel["request"];
+      if (requestMediaType === "application/json") {
+        compiledRequest = { kind: "json", mediaType: requestMediaType, schema: requestSchema };
+      } else {
+        const multipartSchema = schemaByName.get(requestSchemaName)?.type;
+        if (
+          multipartSchema?.kind !== "object" ||
+          multipartSchema.properties.length !== 1 ||
+          multipartSchema.properties[0]?.name !== "file" ||
+          multipartSchema.properties[0].required !== true ||
+          multipartSchema.properties[0].type.kind !== "binary"
+        ) {
+          throw new ContractError(
+            "INVALID_MULTIPART_REQUEST",
+            `${requestMediaPointer}/schema`,
+            "Expected exactly one required binary field named file",
+          );
+        }
+        compiledRequest = {
+          kind: "multipart",
+          mediaType: requestMediaType,
+          schema: requestSchema,
+          file: { name: "file" },
+        };
+      }
 
       const responses = objectAt(operation.responses, `${pointer}/responses`);
       const successCodes = Object.keys(responses).filter((code) => /^2\d\d$/.test(code));
@@ -425,7 +536,8 @@ export function compileOpenApi(value: unknown): ContractModel {
         path,
         description,
         tag,
-        request: { mediaType: "application/json", schema: requestSchema },
+        pathParameters,
+        request: compiledRequest,
         success: { status: Number(successCode), envelope: envelopeName, data: dataProperty.type },
         errors,
         sdkMethod: operationId,
@@ -449,6 +561,7 @@ export function schemaToJsonSchema(contract: ContractModel, type: TypeModel): Js
     if (schema === undefined) throw new Error(`Missing normalized schema ${type.name}`);
     return schemaToJsonSchema(contract, schema.type);
   }
+  if (type.kind === "binary") return { type: "string", format: "binary" };
   if (type.kind === "string") {
     return {
       type: "string",

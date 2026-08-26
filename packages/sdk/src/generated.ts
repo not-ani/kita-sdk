@@ -17,10 +17,35 @@ export interface ApplicationEnvelope {
 
 export type ApplicationStatus = "created";
 
+export interface Document {
+  "applicationId": string;
+  "contentType": string;
+  "filename": string;
+  "id": string;
+  "status": DocumentStatus;
+}
+
+export interface DocumentEnvelope {
+  "data": Document;
+}
+
+export type DocumentStatus = "uploaded";
+
+export interface DocumentUploadRequest {
+  "file": Blob;
+}
+
 export interface ErrorResponse {
   "code": string;
   "message": string;
 }
+
+export interface FileInput {
+  data: Blob;
+  filename: string;
+  contentType: string;
+}
+
 
 export interface RequestOptions {
   signal?: AbortSignal;
@@ -55,25 +80,51 @@ export class Underwriter {
 
   /** Creates an application for a named borrower. */
   async createApplication(input: ApplicationCreateRequest, options: RequestOptions = {}): Promise<Application> {
-    return this.request<ApplicationEnvelope>(
+    return this.requestJson<ApplicationEnvelope>(
       "/api/v1/applications",
       input,
       options,
     ).then((envelope) => envelope.data);
   }
 
-  private async request<TEnvelope>(
+  /** Attaches one financial document to an existing application. */
+  async uploadDocument(id: string, file: FileInput, options: RequestOptions = {}): Promise<Document> {
+    return this.requestMultipart<DocumentEnvelope>(
+      "/api/v1/applications/{id}/documents".replace("{id}", encodeURIComponent(id)),
+      file, "file",
+      options,
+    ).then((envelope) => envelope.data);
+  }
+
+  private requestJson<TEnvelope>(
     path: string,
     body: unknown,
     options: RequestOptions,
   ): Promise<TEnvelope> {
+    return this.request(path, JSON.stringify(body), { "content-type": "application/json" }, options);
+  }
+
+  private requestMultipart<TEnvelope>(
+    path: string,
+    file: FileInput,
+    fieldName: string,
+    options: RequestOptions,
+  ): Promise<TEnvelope> {
+    const body = new FormData();
+    body.append(fieldName, new Blob([file.data], { type: file.contentType }), file.filename);
+    return this.request(path, body, {}, options);
+  }
+
+  private async request<TEnvelope>(
+    path: string,
+    body: BodyInit,
+    headers: Record<string, string>,
+    options: RequestOptions,
+  ): Promise<TEnvelope> {
     const response = await this.fetchImplementation(`${this.baseUrl}${path}`, {
       method: "POST",
-      headers: {
-        authorization: `Bearer ${this.apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
+      headers: { authorization: `Bearer ${this.apiKey}`, ...headers },
+      body,
       signal: options.signal,
     });
     const decoded: unknown = await response.json();

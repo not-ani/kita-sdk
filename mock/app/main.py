@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import Depends, FastAPI, File, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -13,6 +13,10 @@ from .models import (
     ApplicationCreateRequest,
     ApplicationEnvelope,
     ApplicationStatus,
+    Document,
+    DocumentEnvelope,
+    DocumentStatus,
+    DocumentUploadRequest,
     ErrorResponse,
 )
 
@@ -52,6 +56,9 @@ app = FastAPI(
         "It is not an authoritative Kita API."
     ),
 )
+
+applications: dict[str, Application] = {}
+document_contents: dict[str, bytes] = {}
 
 
 @app.exception_handler(ApiError)
@@ -102,4 +109,48 @@ async def create_application(
         status=ApplicationStatus.CREATED,
         created_at=datetime.now(UTC),
     )
+    applications[application.id] = application
     return ApplicationEnvelope(data=application)
+
+
+@app.post(
+    "/api/v1/applications/{id}/documents",
+    operation_id="uploadDocument",
+    tags=["Documents"],
+    summary="Upload a financial document",
+    description="Attaches one financial document to an existing application.",
+    response_model=DocumentEnvelope,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "The bearer credential is missing or invalid.",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "The application does not exist.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "The multipart request is invalid.",
+        },
+    },
+)
+async def upload_document(
+    id: str,
+    request: Annotated[DocumentUploadRequest, File()],
+    _authenticated: Annotated[None, Depends(require_api_key)],
+) -> DocumentEnvelope:
+    if id not in applications:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
+
+    document = Document(
+        id=f"doc_{uuid4().hex}",
+        application_id=id,
+        filename=request.file.filename or "document",
+        content_type=request.file.content_type or "application/octet-stream",
+        status=DocumentStatus.UPLOADED,
+    )
+    document_contents[document.id] = await request.file.read()
+    return DocumentEnvelope(data=document)

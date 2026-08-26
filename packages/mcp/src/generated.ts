@@ -1,6 +1,15 @@
 // Generated from contracts/golden.openapi.json by @kita-lab/compiler v0.0.0. Do not edit.
 
+import { Buffer } from "node:buffer";
+
 import { Underwriter, type ApplicationCreateRequest } from "@kita-lab/sdk";
+
+interface McpFileInput {
+  filename: string;
+  contentType: string;
+  base64: string;
+}
+
 
 export const toolDefinitions = [
   {
@@ -47,6 +56,77 @@ export const toolDefinitions = [
         "status"
       ]
     }
+  },
+  {
+    "name": "upload_document",
+    "description": "Attaches one financial document to an existing application.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "type": "string",
+              "minLength": 1
+            },
+            "contentType": {
+              "type": "string",
+              "minLength": 1
+            },
+            "base64": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+            }
+          },
+          "required": [
+            "filename",
+            "contentType",
+            "base64"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "file"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "applicationId": {
+          "type": "string"
+        },
+        "contentType": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "uploaded"
+          ]
+        }
+      },
+      "required": [
+        "applicationId",
+        "contentType",
+        "filename",
+        "id",
+        "status"
+      ]
+    }
   }
 ] as const;
 
@@ -58,6 +138,18 @@ export async function executeGeneratedTool(
   switch (toolName) {
     case "create_application":
       return client.createApplication(input as ApplicationCreateRequest);
+    case "upload_document": {
+      const multipartInput = input as { id: string; file: McpFileInput };
+      const bytes = Buffer.from(multipartInput.file.base64, "base64");
+      if (bytes.toString("base64") !== multipartInput.file.base64) {
+        throw new Error("base64 must use the canonical padded representation");
+      }
+      return client.uploadDocument(multipartInput.id, {
+        data: new Blob([Uint8Array.from(bytes)]),
+        filename: multipartInput.file.filename,
+        contentType: multipartInput.file.contentType,
+      });
+    }
     default:
       throw new Error(`Unknown tool: ${toolName}`);
   }
