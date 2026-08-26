@@ -28,7 +28,7 @@ From the repository root:
 bun run verify
 ```
 
-The baseline gate restores both locked environments, imports the FastAPI runtime, and builds all four TypeScript package shells.
+The gate restores both locked environments, tests and drift-checks the mock contract, checks generated artifacts, builds and type-checks the packages, and exercises the SDK, CLI, and MCP tracer bullet through HTTP.
 
 ## Workspace
 
@@ -37,6 +37,8 @@ The baseline gate restores both locked environments, imports the FastAPI runtime
 - `packages/sdk` — generated Node SDK
 - `packages/cli` — generated JSON-oriented CLI
 - `packages/mcp` — generated stdio MCP server
+
+The deliberate lab wire decisions and strict compiler subset are recorded in [`docs/contract-conventions.md`](docs/contract-conventions.md).
 
 ## License
 

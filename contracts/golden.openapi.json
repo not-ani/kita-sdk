@@ -1,0 +1,162 @@
+{
+  "components": {
+    "schemas": {
+      "Application": {
+        "additionalProperties": false,
+        "properties": {
+          "borrowerName": {
+            "title": "Borrowername",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApplicationStatus"
+          }
+        },
+        "required": [
+          "id",
+          "borrowerName",
+          "status",
+          "createdAt"
+        ],
+        "title": "Application",
+        "type": "object"
+      },
+      "ApplicationCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "borrowerName": {
+            "minLength": 1,
+            "title": "Borrowername",
+            "type": "string"
+          }
+        },
+        "required": [
+          "borrowerName"
+        ],
+        "title": "ApplicationCreateRequest",
+        "type": "object"
+      },
+      "ApplicationEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Application"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ApplicationEnvelope",
+        "type": "object"
+      },
+      "ApplicationStatus": {
+        "enum": [
+          "created"
+        ],
+        "title": "ApplicationStatus",
+        "type": "string"
+      },
+      "ErrorResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "KitaBearer": {
+        "bearerFormat": "API key",
+        "description": "Kita Underwriter SDK Lab mock API key.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "An unofficial executable contract for the Kita Underwriter SDK Lab. It is not an authoritative Kita API.",
+    "title": "Kita Underwriter SDK Lab Mock API",
+    "version": "0.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/applications": {
+      "post": {
+        "description": "Creates an application for a named borrower.",
+        "operationId": "createApplication",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The bearer credential is missing or invalid."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request body is invalid."
+          }
+        },
+        "security": [
+          {
+            "KitaBearer": []
+          }
+        ],
+        "summary": "Create an underwriting application",
+        "tags": [
+          "Applications"
+        ]
+      }
+    }
+  }
+}

@@ -12,9 +12,19 @@
   ],
   "scripts": {
     "build": "tsc --build --pretty false",
-    "verify": "bun install --frozen-lockfile && uv run --project mock --frozen python -c \"import fastapi, uvicorn\" && bun run build"
+    "contract:export": "uv run --project mock --frozen python mock/export_openapi.py",
+    "contract:check": "uv run --project mock --frozen python mock/export_openapi.py --check",
+    "generate": "bun packages/compiler/src/generate.ts",
+    "generate:check": "bun packages/compiler/src/generate.ts --check",
+    "test:python": "uv run --project mock --frozen pytest mock/tests -q",
+    "test:compiler": "bun test packages/compiler/test",
+    "test:sdk": "bun test packages/sdk/test",
+    "test:e2e": "bun test tests/tracer.e2e.test.ts",
+    "typecheck:tests": "tsc --project packages/sdk/tsconfig.type-tests.json --pretty false",
+    "verify": "bun install --frozen-lockfile && uv sync --project mock --frozen && bun run test:python && bun run contract:check && bun run generate:check && bun run build && bun run typecheck:tests && bun run test:compiler && bun run test:sdk && bun run test:e2e"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.17.5",
     "@types/node": "20.19.10",
     "typescript": "5.9.3"
   }

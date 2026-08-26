@@ -1,0 +1,80 @@
+import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+
+import { ContractError, compileOpenApi } from "../src/index.js";
+import { generateArtifacts } from "../src/generate.js";
+
+async function goldenContract(): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile("contracts/golden.openapi.json", "utf8")) as Record<string, unknown>;
+}
+
+describe("the supported create-application contract", () => {
+  test("normalizes every consumer fact once", async () => {
+    const model = compileOpenApi(await goldenContract());
+
+    expect(model.operations).toEqual([
+      {
+        operationId: "createApplication",
+        method: "POST",
+        path: "/api/v1/applications",
+        description: "Creates an application for a named borrower.",
+        tag: "Applications",
+        request: {
+          mediaType: "application/json",
+          schema: { kind: "reference", name: "ApplicationCreateRequest" },
+        },
+        success: {
+          status: 201,
+          envelope: "ApplicationEnvelope",
+          data: { kind: "reference", name: "Application" },
+        },
+        errors: [
+          { status: 401, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 422, schema: { kind: "reference", name: "ErrorResponse" } },
+        ],
+        sdkMethod: "createApplication",
+        cliCommand: "create-application",
+        mcpTool: "create_application",
+      },
+    ]);
+    expect(model.schemas.find((schema) => schema.name === "ApplicationStatus")?.type).toEqual({
+      kind: "string",
+      enum: ["created"],
+    });
+  });
+
+  test("generates byte-identical headed artifacts", async () => {
+    const model = compileOpenApi(await goldenContract());
+    const first = generateArtifacts(model);
+    const second = generateArtifacts(model);
+
+    expect([...first]).toEqual([...second]);
+    for (const [path, contents] of first) {
+      expect(path).not.toContain("\\");
+      expect(contents).toContain(
+        "Generated from contracts/golden.openapi.json by @kita-lab/compiler v0.0.0. Do not edit.",
+      );
+      expect(contents.endsWith("\n")).toBe(true);
+    }
+  });
+
+  test("rejects unresolved references with an exact contract location", async () => {
+    const document = await goldenContract();
+    const components = document.components as Record<string, Record<string, unknown>>;
+    const schemas = components.schemas as Record<string, Record<string, unknown>>;
+    const envelope = schemas.ApplicationEnvelope as Record<string, unknown>;
+    const properties = envelope.properties as Record<string, Record<string, unknown>>;
+    properties.data = { $ref: "#/components/schemas/MissingApplication" };
+
+    try {
+      compileOpenApi(document);
+      throw new Error("Expected compilation to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContractError);
+      expect(error).toMatchObject({
+        code: "UNRESOLVED_REFERENCE",
+        pointer: "/components/schemas/ApplicationEnvelope/properties/data/$ref",
+      });
+    }
+  });
+});
