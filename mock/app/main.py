@@ -1,6 +1,7 @@
 import os
-from datetime import UTC, datetime
-from typing import Annotated
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Callable
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Path, Request, status
@@ -18,6 +19,10 @@ from .models import (
     DocumentStatus,
     DocumentUploadRequest,
     ErrorResponse,
+    Operation,
+    OperationEnvelope,
+    OperationKind,
+    OperationStatus,
 )
 
 
@@ -57,8 +62,45 @@ app = FastAPI(
     ),
 )
 
-applications: dict[str, Application] = {}
-document_contents: dict[str, bytes] = {}
+
+@dataclass(frozen=True)
+class StoredOperation:
+    operation: Operation
+    ready_at: datetime
+
+
+class InMemoryStore:
+    def __init__(
+        self,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        operation_delay: timedelta = timedelta(milliseconds=50),
+    ) -> None:
+        self.clock = clock
+        self.operation_delay = operation_delay
+        self.applications: dict[str, Application] = {}
+        self.document_contents: dict[str, bytes] = {}
+        self.document_ids_by_application: dict[str, list[str]] = {}
+        self.operations: dict[str, StoredOperation] = {}
+
+    def read_operation(self, id: str) -> Operation | None:
+        stored = self.operations.get(id)
+        if stored is None:
+            return None
+        if self.clock() < stored.ready_at:
+            return stored.operation
+        return stored.operation.model_copy(
+            update={
+                "status": OperationStatus.SUCCEEDED,
+                "completion_at": stored.ready_at,
+            }
+        )
+
+
+app.state.store = InMemoryStore()
+
+
+def get_store(request: Request) -> InMemoryStore:
+    return request.app.state.store
 
 
 @app.exception_handler(ApiError)
@@ -102,14 +144,15 @@ async def handle_validation_error(
 async def create_application(
     request: ApplicationCreateRequest,
     _authenticated: Annotated[None, Depends(require_api_key)],
+    store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> ApplicationEnvelope:
     application = Application(
         id=f"app_{uuid4().hex}",
         borrower_name=request.borrower_name,
         status=ApplicationStatus.CREATED,
-        created_at=datetime.now(UTC),
+        created_at=store.clock(),
     )
-    applications[application.id] = application
+    store.applications[application.id] = application
     return ApplicationEnvelope(data=application)
 
 
@@ -139,8 +182,9 @@ async def create_application(
 async def get_application(
     id: Annotated[str, Path(min_length=1)],
     _authenticated: Annotated[None, Depends(require_api_key)],
+    store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> ApplicationEnvelope:
-    application = applications.get(id)
+    application = store.applications.get(id)
     if application is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
     return ApplicationEnvelope(data=application)
@@ -174,8 +218,9 @@ async def upload_document(
     id: str,
     request: Annotated[DocumentUploadRequest, File()],
     _authenticated: Annotated[None, Depends(require_api_key)],
+    store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> DocumentEnvelope:
-    if id not in applications:
+    if id not in store.applications:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
 
     document = Document(
@@ -185,5 +230,98 @@ async def upload_document(
         content_type=request.file.content_type or "application/octet-stream",
         status=DocumentStatus.UPLOADED,
     )
-    document_contents[document.id] = await request.file.read()
+    store.document_contents[document.id] = await request.file.read()
+    store.document_ids_by_application.setdefault(id, []).append(document.id)
     return DocumentEnvelope(data=document)
+
+
+@app.post(
+    "/api/v1/applications/{id}/assessment/run",
+    operation_id="startAssessment",
+    tags=["Assessments"],
+    summary="Start an underwriting assessment",
+    description="Starts a durable assessment for an application with an uploaded document.",
+    response_model=OperationEnvelope,
+    response_model_by_alias=True,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "The bearer credential is missing or invalid.",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "The application does not exist.",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "The application has no uploaded financial document.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "The application identifier is invalid.",
+        },
+    },
+)
+async def start_assessment(
+    id: Annotated[str, Path(min_length=1)],
+    _authenticated: Annotated[None, Depends(require_api_key)],
+    store: Annotated[InMemoryStore, Depends(get_store)],
+) -> OperationEnvelope:
+    if id not in store.applications:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
+    if not store.document_ids_by_application.get(id):
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            "not_ready",
+            "Application requires an uploaded document",
+        )
+
+    created_at = store.clock()
+    operation = Operation(
+        id=f"op_{uuid4().hex}",
+        application_id=id,
+        kind=OperationKind.ASSESSMENT,
+        status=OperationStatus.PENDING,
+        created_at=created_at,
+        completion_at=None,
+    )
+    store.operations[operation.id] = StoredOperation(
+        operation=operation,
+        ready_at=created_at + store.operation_delay,
+    )
+    return OperationEnvelope(data=operation)
+
+
+@app.get(
+    "/api/v1/operations/{id}",
+    operation_id="getOperation",
+    tags=["Operations"],
+    summary="Get a durable operation",
+    description="Retrieves the current state of a durable operation.",
+    response_model=OperationEnvelope,
+    response_model_by_alias=True,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "The bearer credential is missing or invalid.",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "The operation does not exist.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "The operation identifier is invalid.",
+        },
+    },
+)
+async def get_operation(
+    id: Annotated[str, Path(min_length=1)],
+    _authenticated: Annotated[None, Depends(require_api_key)],
+    store: Annotated[InMemoryStore, Depends(get_store)],
+) -> OperationEnvelope:
+    operation = store.read_operation(id)
+    if operation is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Operation not found")
+    return OperationEnvelope(data=operation)

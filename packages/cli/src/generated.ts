@@ -20,6 +20,15 @@ export const commandDefinitions = [
     "input": null
   },
   {
+    "name": "start-assessment",
+    "operationId": "startAssessment",
+    "description": "Starts a durable assessment for an application with an uploaded document.",
+    "pathParameters": [
+      "id"
+    ],
+    "input": null
+  },
+  {
     "name": "upload-document",
     "operationId": "uploadDocument",
     "description": "Attaches one financial document to an existing application.",
@@ -27,6 +36,15 @@ export const commandDefinitions = [
       "id"
     ],
     "input": "multipart"
+  },
+  {
+    "name": "get-operation",
+    "operationId": "getOperation",
+    "description": "Retrieves the current state of a durable operation.",
+    "pathParameters": [
+      "id"
+    ],
+    "input": null
   }
 ] as const;
 
@@ -51,8 +69,12 @@ export async function executeGeneratedCommand(
       return client.createApplication(input as ApplicationCreateRequest);
     case "get-application":
       return client.getApplication(positionalArgument(positionalArguments, 0, "id"));
+    case "start-assessment":
+      return client.startAssessment(positionalArgument(positionalArguments, 0, "id"));
     case "upload-document":
       return client.uploadDocument(positionalArgument(positionalArguments, 0, "id"), input as FileInput);
+    case "get-operation":
+      return client.getOperation(positionalArgument(positionalArguments, 0, "id"));
     default:
       throw new Error(`Unknown command: ${commandName}`);
   }

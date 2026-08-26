@@ -5,6 +5,7 @@ type JsonObject = Record<string, unknown>;
 export type TypeModel =
   | { kind: "reference"; name: string }
   | { kind: "binary" }
+  | { kind: "nullable"; type: TypeModel }
   | {
       kind: "string";
       enum?: readonly string[];
@@ -139,6 +140,47 @@ function compileType(document: JsonObject, value: unknown, pointer: string): Typ
   if ("$ref" in schema) {
     assertKnownKeys(schema, ["$ref"], pointer, "UNSUPPORTED_SCHEMA_KEYWORD");
     return { kind: "reference", name: referenceName(document, schema, pointer) };
+  }
+  if ("anyOf" in schema) {
+    assertKnownKeys(
+      schema,
+      ["anyOf", "title", "description"],
+      pointer,
+      "UNSUPPORTED_SCHEMA_KEYWORD",
+    );
+    if (!Array.isArray(schema.anyOf) || schema.anyOf.length !== 2) {
+      throw new ContractError(
+        "UNSUPPORTED_SCHEMA_UNION",
+        `${pointer}/anyOf`,
+        "Only one value schema plus null is supported",
+      );
+    }
+    const nullIndex = schema.anyOf.findIndex((item) => {
+      if (item === null || typeof item !== "object" || Array.isArray(item)) return false;
+      const candidate = item as JsonObject;
+      return Object.keys(candidate).length === 1 && candidate.type === "null";
+    });
+    if (nullIndex === -1) {
+      throw new ContractError(
+        "UNSUPPORTED_SCHEMA_UNION",
+        `${pointer}/anyOf`,
+        "Only one value schema plus null is supported",
+      );
+    }
+    const valueIndex = nullIndex === 0 ? 1 : 0;
+    const compiled = compileType(
+      document,
+      schema.anyOf[valueIndex],
+      `${pointer}/anyOf/${valueIndex}`,
+    );
+    if (compiled.kind === "nullable") {
+      throw new ContractError(
+        "UNSUPPORTED_SCHEMA_UNION",
+        `${pointer}/anyOf`,
+        "Nested nullable schemas are not supported",
+      );
+    }
+    return { kind: "nullable", type: compiled };
   }
 
   const type = stringAt(schema.type, `${pointer}/type`);
@@ -588,6 +630,9 @@ export function schemaToJsonSchema(contract: ContractModel, type: TypeModel): Js
     return schemaToJsonSchema(contract, schema.type);
   }
   if (type.kind === "binary") return { type: "string", format: "binary" };
+  if (type.kind === "nullable") {
+    return { anyOf: [schemaToJsonSchema(contract, type.type), { type: "null" }] };
+  }
   if (type.kind === "string") {
     return {
       type: "string",

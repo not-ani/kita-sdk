@@ -26,6 +26,16 @@ class DocumentStatus(StrEnum):
     UPLOADED = "uploaded"
 
 
+class OperationKind(StrEnum):
+    ASSESSMENT = "assessment"
+    MEMO = "memo"
+
+
+class OperationStatus(StrEnum):
+    PENDING = "pending"
+    SUCCEEDED = "succeeded"
+
+
 class ApplicationCreateRequest(WireModel):
     borrower_name: str = Field(min_length=1)
 
@@ -55,6 +65,19 @@ class DocumentEnvelope(WireModel):
 
 class DocumentUploadRequest(WireModel):
     file: UploadFile
+
+
+class Operation(WireModel):
+    id: str
+    application_id: str
+    kind: OperationKind
+    status: OperationStatus
+    created_at: datetime
+    completion_at: datetime | None
+
+
+class OperationEnvelope(WireModel):
+    data: Operation
 
 
 class ErrorResponse(WireModel):

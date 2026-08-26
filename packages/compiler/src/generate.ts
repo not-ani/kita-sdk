@@ -19,6 +19,7 @@ const sourceHeader = `Generated from ${sourceContract} by @kita-lab/compiler v${
 function renderType(type: TypeModel): string {
   if (type.kind === "reference") return type.name;
   if (type.kind === "binary") return "Blob";
+  if (type.kind === "nullable") return `${renderType(type.type)} | null`;
   if (type.kind === "string") {
     return type.enum === undefined ? "string" : type.enum.map((value) => JSON.stringify(value)).join(" | ");
   }

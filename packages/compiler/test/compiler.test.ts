@@ -65,6 +65,28 @@ describe("the supported contract", () => {
         mcpTool: "get_application",
       },
       {
+        operationId: "startAssessment",
+        method: "POST",
+        path: "/api/v1/applications/{id}/assessment/run",
+        description: "Starts a durable assessment for an application with an uploaded document.",
+        tag: "Assessments",
+        pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
+        success: {
+          status: 202,
+          envelope: "OperationEnvelope",
+          data: { kind: "reference", name: "Operation" },
+        },
+        errors: [
+          { status: 401, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 404, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 409, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 422, schema: { kind: "reference", name: "ErrorResponse" } },
+        ],
+        sdkMethod: "startAssessment",
+        cliCommand: "start-assessment",
+        mcpTool: "start_assessment",
+      },
+      {
         operationId: "uploadDocument",
         method: "POST",
         path: "/api/v1/applications/{id}/documents",
@@ -91,11 +113,71 @@ describe("the supported contract", () => {
         cliCommand: "upload-document",
         mcpTool: "upload_document",
       },
+      {
+        operationId: "getOperation",
+        method: "GET",
+        path: "/api/v1/operations/{id}",
+        description: "Retrieves the current state of a durable operation.",
+        tag: "Operations",
+        pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
+        success: {
+          status: 200,
+          envelope: "OperationEnvelope",
+          data: { kind: "reference", name: "Operation" },
+        },
+        errors: [
+          { status: 401, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 404, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 422, schema: { kind: "reference", name: "ErrorResponse" } },
+        ],
+        sdkMethod: "getOperation",
+        cliCommand: "get-operation",
+        mcpTool: "get_operation",
+      },
     ]);
     expect(model.schemas.find((schema) => schema.name === "ApplicationStatus")?.type).toEqual({
       kind: "string",
       enum: ["created"],
     });
+    expect(model.schemas.find((schema) => schema.name === "OperationKind")?.type).toEqual({
+      kind: "string",
+      enum: ["assessment", "memo"],
+    });
+    expect(model.schemas.find((schema) => schema.name === "OperationStatus")?.type).toEqual({
+      kind: "string",
+      enum: ["pending", "succeeded"],
+    });
+    const operationSchema = model.schemas.find((schema) => schema.name === "Operation")?.type;
+    if (operationSchema?.kind !== "object") throw new Error("Expected Operation object schema");
+    expect(
+      operationSchema.properties.find((property) => property.name === "completionAt"),
+    ).toEqual({
+      name: "completionAt",
+      required: true,
+      type: {
+        kind: "nullable",
+        type: { kind: "string", format: "date-time" },
+      },
+    });
+  });
+
+  test("rejects unions beyond the supported nullable value form", async () => {
+    const document = await goldenContract();
+    const components = document.components as Record<string, Record<string, unknown>>;
+    const schemas = components.schemas as Record<string, Record<string, unknown>>;
+    const operation = schemas.Operation as Record<string, unknown>;
+    const properties = operation.properties as Record<string, Record<string, unknown>>;
+    properties.completionAt = {
+      anyOf: [{ type: "string" }, { type: "integer" }],
+    };
+
+    expect(() => compileOpenApi(document)).toThrow(
+      new ContractError(
+        "UNSUPPORTED_SCHEMA_UNION",
+        "/components/schemas/Operation/properties/completionAt/anyOf",
+        "Only one value schema plus null is supported",
+      ),
+    );
   });
 
   test("rejects multipart bodies that do not contain exactly one required binary file", async () => {

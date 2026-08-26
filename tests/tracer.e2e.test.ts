@@ -73,6 +73,29 @@ afterAll(async () => {
   }
 });
 
+async function readyApplication(client: Underwriter, borrowerName: string) {
+  const application = await client.createApplication({ borrowerName });
+  await client.uploadDocument(application.id, {
+    data: new Blob(["financials"]),
+    filename: "financials.txt",
+    contentType: "text/plain",
+  });
+  return application;
+}
+
+async function runCliCommand(arguments_: readonly string[]) {
+  const child = spawn("node", ["packages/cli/dist/index.js", ...arguments_], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+  });
+  const [stdout, stderr, [code]] = (await Promise.all([
+    new Response(child.stdout as never).text(),
+    new Response(child.stderr as never).text(),
+    once(child, "exit"),
+  ])) as [string, string, [number]];
+  return { stdout, stderr, code };
+}
+
 describe("generated application interfaces", () => {
   test("the generated SDK creates and unwraps an application through HTTP", async () => {
     const application = await new Underwriter({ apiKey, baseUrl }).createApplication({
@@ -117,6 +140,48 @@ describe("generated application interfaces", () => {
         body: { code: "not_found", message: "Application not found" },
       });
     }
+  });
+
+  test("the generated SDK starts and observes an assessment through explicit calls", async () => {
+    const client = new Underwriter({ apiKey, baseUrl });
+    const notReady = await client.createApplication({ borrowerName: "Not Ready Borrower" });
+    try {
+      await client.startAssessment(notReady.id);
+      throw new Error("Expected startAssessment to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(UnderwriterError);
+      expect(error).toMatchObject({
+        status: 409,
+        body: {
+          code: "not_ready",
+          message: "Application requires an uploaded document",
+        },
+      });
+    }
+
+    const application = await readyApplication(client, "SDK Assessment Borrower");
+
+    const started = await client.startAssessment(application.id);
+    expect(started).toMatchObject({
+      applicationId: application.id,
+      kind: "assessment",
+      status: "pending",
+      completionAt: null,
+    });
+
+    const deadline = Date.now() + 2_000;
+    let observed = await client.getOperation(started.id);
+    while (observed.status === "pending" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      observed = await client.getOperation(started.id);
+    }
+    expect(observed).toMatchObject({
+      id: started.id,
+      applicationId: application.id,
+      kind: "assessment",
+      status: "succeeded",
+    });
+    expect(observed.completionAt).toBeString();
   });
 
   test("the generated CLI accepts stdin and emits only the unwrapped JSON value", async () => {
@@ -269,6 +334,28 @@ describe("generated application interfaces", () => {
     expect(stderr).not.toContain("not_found");
   });
 
+  test("the generated CLI starts and explicitly retrieves an assessment operation", async () => {
+    const application = await readyApplication(
+      new Underwriter({ apiKey, baseUrl }),
+      "CLI Assessment Borrower",
+    );
+    const startedCommand = await runCliCommand(["start-assessment", application.id]);
+    expect(startedCommand).toMatchObject({ code: 0, stderr: "" });
+    const started = JSON.parse(startedCommand.stdout) as { id: string; status: string };
+    expect(started.status).toBe("pending");
+
+    const deadline = Date.now() + 2_000;
+    let observed: { status: string; completionAt: string | null } | undefined;
+    while (Date.now() < deadline) {
+      const command = await runCliCommand(["get-operation", started.id]);
+      expect(command).toMatchObject({ code: 0, stderr: "" });
+      observed = JSON.parse(command.stdout) as { status: string; completionAt: string | null };
+      if (observed.status === "succeeded") break;
+    }
+    expect(observed?.status).toBe("succeeded");
+    expect(observed?.completionAt).toBeString();
+  });
+
   test("the generated MCP tool validates input and returns structured domain data", async () => {
     const client = new Client({ name: "ticket-02-test", version: "0.0.0" });
     const transport = new StdioClientTransport({
@@ -284,7 +371,7 @@ describe("generated application interfaces", () => {
     await client.connect(transport);
 
     const tools = await client.listTools();
-    expect(tools.tools).toHaveLength(3);
+    expect(tools.tools).toHaveLength(5);
     expect(tools.tools[0]).toMatchObject({
       name: "create_application",
       inputSchema: {
@@ -381,6 +468,47 @@ describe("generated application interfaces", () => {
       filename: "statements.pdf",
       contentType: "application/pdf",
       status: "uploaded",
+    });
+
+    const assessmentTool = tools.tools.find((tool) => tool.name === "start_assessment");
+    expect(assessmentTool?.inputSchema).toMatchObject({
+      type: "object",
+      additionalProperties: false,
+      required: ["id"],
+      properties: { id: { type: "string", minLength: 1 } },
+    });
+    const started = await client.callTool({
+      name: "start_assessment",
+      arguments: { id: created.id },
+    });
+    expect(started.isError).not.toBe(true);
+    expect(started.structuredContent).toMatchObject({
+      applicationId: created.id,
+      kind: "assessment",
+      status: "pending",
+      completionAt: null,
+    });
+
+    const operationId = (started.structuredContent as { id: string }).id;
+    const deadline = Date.now() + 2_000;
+    let observed = await client.callTool({
+      name: "get_operation",
+      arguments: { id: operationId },
+    });
+    while (
+      (observed.structuredContent as { status?: string } | undefined)?.status === "pending" &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      observed = await client.callTool({
+        name: "get_operation",
+        arguments: { id: operationId },
+      });
+    }
+    expect(observed.isError).not.toBe(true);
+    expect(observed.structuredContent).toMatchObject({
+      id: operationId,
+      status: "succeeded",
     });
 
     await client.close();

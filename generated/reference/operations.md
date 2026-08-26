@@ -36,6 +36,22 @@ Retrieves an application by identifier.
 - Consumer result: unwrapped `Application`.
 - Declared errors: `401`, `404`, `422`.
 
+## `startAssessment`
+
+Starts a durable assessment for an application with an uploaded document.
+
+| Surface | Generated interface |
+| --- | --- |
+| HTTP | `POST /api/v1/applications/{id}/assessment/run` → `202` |
+| SDK | `underwriter.startAssessment(id)` |
+| CLI | `kita-underwriter start-assessment <id>` |
+| MCP | `start_assessment` |
+
+- Authentication: HTTP bearer credential supplied by adapter configuration.
+- Request media type: none.
+- Consumer result: unwrapped `Operation`.
+- Declared errors: `401`, `404`, `409`, `422`.
+
 ## `uploadDocument`
 
 Attaches one financial document to an existing application.
@@ -52,4 +68,20 @@ Attaches one financial document to an existing application.
 - SDK file value: `{ data: Blob, filename: string, contentType: string }`.
 - MCP file value: `{ filename: string, contentType: string, base64: string }` using canonical padded base64.
 - Consumer result: unwrapped `Document`.
+- Declared errors: `401`, `404`, `422`.
+
+## `getOperation`
+
+Retrieves the current state of a durable operation.
+
+| Surface | Generated interface |
+| --- | --- |
+| HTTP | `GET /api/v1/operations/{id}` → `200` |
+| SDK | `underwriter.getOperation(id)` |
+| CLI | `kita-underwriter get-operation <id>` |
+| MCP | `get_operation` |
+
+- Authentication: HTTP bearer credential supplied by adapter configuration.
+- Request media type: none.
+- Consumer result: unwrapped `Operation`.
 - Declared errors: `401`, `404`, `422`.
