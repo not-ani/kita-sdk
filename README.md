@@ -47,7 +47,7 @@ The compiler is the deep module; the SDK, CLI, and MCP server are deliberately t
 - [CLI commands](generated/reference/cli.md)
 - [MCP tools](generated/reference/mcp.md)
 
-Handwritten examples show a [Next.js server route](examples/nextjs/README.md), a [complete CLI journey](examples/cli/README.md), and [local stdio MCP configuration and calls](examples/mcp/README.md). Each host explicitly supplies its credential; credentials are never SDK-loaded or exposed as CLI/MCP operation arguments.
+Handwritten examples show [direct Node SDK usage](examples/sdk/README.md), a [Next.js server route](examples/nextjs/README.md), a [complete CLI journey](examples/cli/README.md), and [local stdio MCP configuration and calls](examples/mcp/README.md). Each host explicitly supplies its credential; credentials are never SDK-loaded or exposed as CLI/MCP operation arguments.
 
 ## Evidence, not endorsement
 

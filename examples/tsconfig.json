@@ -10,5 +10,5 @@
       "@kita-lab/sdk": ["packages/sdk/src/index.ts"]
     }
   },
-  "include": ["mcp/**/*.ts", "nextjs/**/*.ts"]
+  "include": ["mcp/**/*.ts", "nextjs/**/*.ts", "sdk/**/*.ts"]
 }
