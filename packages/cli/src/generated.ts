@@ -47,6 +47,24 @@ export const commandDefinitions = [
     "input": "multipart"
   },
   {
+    "name": "get-memo",
+    "operationId": "getMemo",
+    "description": "Retrieves the deterministic credit memo after generation succeeds.",
+    "pathParameters": [
+      "id"
+    ],
+    "input": null
+  },
+  {
+    "name": "generate-memo",
+    "operationId": "generateMemo",
+    "description": "Starts durable memo generation after the credit picture is ready.",
+    "pathParameters": [
+      "id"
+    ],
+    "input": null
+  },
+  {
     "name": "get-operation",
     "operationId": "getOperation",
     "description": "Retrieves the current state of a durable operation.",
@@ -84,6 +102,10 @@ export async function executeGeneratedCommand(
       return client.getCreditPicture(positionalArgument(positionalArguments, 0, "id"));
     case "upload-document":
       return client.uploadDocument(positionalArgument(positionalArguments, 0, "id"), input as FileInput);
+    case "get-memo":
+      return client.getMemo(positionalArgument(positionalArguments, 0, "id"));
+    case "generate-memo":
+      return client.generateMemo(positionalArgument(positionalArguments, 0, "id"));
     case "get-operation":
       return client.getOperation(positionalArgument(positionalArguments, 0, "id"));
     default:

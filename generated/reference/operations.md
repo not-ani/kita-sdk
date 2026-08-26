@@ -86,6 +86,38 @@ Attaches one financial document to an existing application.
 - Consumer result: unwrapped `Document`.
 - Declared errors: `401`, `404`, `422`.
 
+## `getMemo`
+
+Retrieves the deterministic credit memo after generation succeeds.
+
+| Surface | Generated interface |
+| --- | --- |
+| HTTP | `GET /api/v1/applications/{id}/memo` → `200` |
+| SDK | `underwriter.getMemo(id)` |
+| CLI | `kita-underwriter get-memo <id>` |
+| MCP | `get_memo` |
+
+- Authentication: HTTP bearer credential supplied by adapter configuration.
+- Request media type: none.
+- Consumer result: unwrapped `CreditMemo`.
+- Declared errors: `401`, `404`, `409`, `422`.
+
+## `generateMemo`
+
+Starts durable memo generation after the credit picture is ready.
+
+| Surface | Generated interface |
+| --- | --- |
+| HTTP | `POST /api/v1/applications/{id}/memo/generate` → `202` |
+| SDK | `underwriter.generateMemo(id)` |
+| CLI | `kita-underwriter generate-memo <id>` |
+| MCP | `generate_memo` |
+
+- Authentication: HTTP bearer credential supplied by adapter configuration.
+- Request media type: none.
+- Consumer result: unwrapped `Operation`.
+- Declared errors: `401`, `404`, `409`, `422`.
+
 ## `getOperation`
 
 Retrieves the current state of a durable operation.

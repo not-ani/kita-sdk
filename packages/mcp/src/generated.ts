@@ -294,6 +294,130 @@ export const toolDefinitions = [
     }
   },
   {
+    "name": "get_memo",
+    "description": "Retrieves the deterministic credit memo after generation succeeds.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "applicationId": {
+          "type": "string"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "type": "string"
+        },
+        "recommendation": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "decline",
+            "review"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "completed"
+          ]
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "applicationId",
+        "generatedAt",
+        "id",
+        "recommendation",
+        "status",
+        "summary"
+      ]
+    }
+  },
+  {
+    "name": "generate_memo",
+    "description": "Starts durable memo generation after the credit picture is ready.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "applicationId": {
+          "type": "string"
+        },
+        "completionAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "assessment",
+            "memo"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "succeeded"
+          ]
+        }
+      },
+      "required": [
+        "applicationId",
+        "completionAt",
+        "createdAt",
+        "id",
+        "kind",
+        "status"
+      ]
+    }
+  },
+  {
     "name": "get_operation",
     "description": "Retrieves the current state of a durable operation.",
     "inputSchema": {
@@ -387,6 +511,10 @@ export async function executeGeneratedTool(
         contentType: multipartInput.file.contentType,
       });
     }
+    case "get_memo":
+      return client.getMemo((input as { "id": string })["id"]);
+    case "generate_memo":
+      return client.generateMemo((input as { "id": string })["id"]);
     case "get_operation":
       return client.getOperation((input as { "id": string })["id"]);
     default:

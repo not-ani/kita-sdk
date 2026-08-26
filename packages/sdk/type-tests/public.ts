@@ -1,6 +1,7 @@
 import {
   Underwriter,
   type Application,
+  type CreditMemo,
   type CreditPicture,
   type Document,
   type Operation,
@@ -34,8 +35,12 @@ void assessment;
 void observed;
 
 const creditPicture: Promise<CreditPicture> = underwriter.getCreditPicture("app_123");
+const memoOperation: Promise<Operation> = underwriter.generateMemo("app_123");
+const memo: Promise<CreditMemo> = underwriter.getMemo("app_123");
 
 void creditPicture;
+void memoOperation;
+void memo;
 
 // @ts-expect-error The API key is explicit and required.
 new Underwriter({});
@@ -75,3 +80,15 @@ underwriter.getCreditPicture();
 
 // @ts-expect-error Credit-picture reads do not accept a request body.
 underwriter.getCreditPicture("app_123", { calculate: true });
+
+// @ts-expect-error Memo generation requires an application identifier.
+underwriter.generateMemo();
+
+// @ts-expect-error Memo generation has no request body.
+underwriter.generateMemo("app_123", { creditPicture: true });
+
+// @ts-expect-error Memo reads require an application identifier.
+underwriter.getMemo();
+
+// @ts-expect-error Memo reads do not accept a request body.
+underwriter.getMemo("app_123", { includeDraft: true });

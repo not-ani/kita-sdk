@@ -42,6 +42,16 @@ class RiskRating(StrEnum):
     HIGH = "high"
 
 
+class MemoStatus(StrEnum):
+    COMPLETED = "completed"
+
+
+class MemoRecommendation(StrEnum):
+    APPROVE = "approve"
+    DECLINE = "decline"
+    REVIEW = "review"
+
+
 class ApplicationCreateRequest(WireModel):
     borrower_name: str = Field(min_length=1)
 
@@ -97,6 +107,19 @@ class CreditPicture(WireModel):
 
 class CreditPictureEnvelope(WireModel):
     data: CreditPicture
+
+
+class CreditMemo(WireModel):
+    id: str
+    application_id: str
+    status: MemoStatus
+    summary: str
+    recommendation: MemoRecommendation
+    generated_at: datetime
+
+
+class CreditMemoEnvelope(WireModel):
+    data: CreditMemo
 
 
 class ErrorResponse(WireModel):

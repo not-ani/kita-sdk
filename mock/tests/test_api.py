@@ -349,6 +349,145 @@ def test_credit_picture_requires_a_succeeded_assessment() -> None:
     }
 
 
+def test_memo_generation_requires_a_completed_credit_picture() -> None:
+    clock = MutableClock()
+    test_client = client(InMemoryStore(clock=clock))
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+
+    unauthorized = test_client.post(
+        "/api/v1/applications/app_missing/memo/generate"
+    )
+    assert unauthorized.status_code == 401
+    assert unauthorized.json() == {
+        "code": "unauthorized",
+        "message": "Invalid API key",
+    }
+
+    missing = test_client.post(
+        "/api/v1/applications/app_missing/memo/generate", headers=headers
+    )
+    assert missing.status_code == 404
+    assert missing.json() == {"code": "not_found", "message": "Application not found"}
+
+    application = test_client.post(
+        "/api/v1/applications",
+        headers=headers,
+        json={"borrowerName": "Northstar Coffee"},
+    ).json()["data"]
+    not_ready = test_client.post(
+        f"/api/v1/applications/{application['id']}/memo/generate", headers=headers
+    )
+    assert not_ready.status_code == 409
+    assert not_ready.json() == {
+        "code": "not_ready",
+        "message": "Credit picture is not ready",
+    }
+
+    test_client.post(
+        f"/api/v1/applications/{application['id']}/documents",
+        headers=headers,
+        files={"file": ("statements.pdf", b"fixture", "application/pdf")},
+    )
+    assessment = test_client.post(
+        f"/api/v1/applications/{application['id']}/assessment/run", headers=headers
+    )
+    assert assessment.status_code == 202
+    while_assessment_pending = test_client.post(
+        f"/api/v1/applications/{application['id']}/memo/generate", headers=headers
+    )
+    assert while_assessment_pending.status_code == 409
+    assert while_assessment_pending.json() == {
+        "code": "not_ready",
+        "message": "Credit picture is not ready",
+    }
+    clock.advance(timedelta(milliseconds=50))
+
+    started = test_client.post(
+        f"/api/v1/applications/{application['id']}/memo/generate", headers=headers
+    )
+    assert started.status_code == 202
+    pending = started.json()["data"]
+    assert pending == {
+        "id": pending["id"],
+        "applicationId": application["id"],
+        "kind": "memo",
+        "status": "pending",
+        "createdAt": "2026-01-02T03:04:05.050000Z",
+        "completionAt": None,
+    }
+
+    observed_pending = test_client.get(
+        f"/api/v1/operations/{pending['id']}", headers=headers
+    )
+    assert observed_pending.status_code == 200
+    assert observed_pending.json() == {"data": pending}
+
+    before_ready = test_client.get(
+        f"/api/v1/applications/{application['id']}/memo", headers=headers
+    )
+    assert before_ready.status_code == 409
+    assert before_ready.json() == {
+        "code": "not_ready",
+        "message": "Credit memo is not ready",
+    }
+
+    clock.advance(timedelta(milliseconds=50))
+    succeeded = test_client.get(f"/api/v1/operations/{pending['id']}", headers=headers)
+    assert succeeded.status_code == 200
+    assert succeeded.json()["data"] == {
+        **pending,
+        "status": "succeeded",
+        "completionAt": "2026-01-02T03:04:05.100000Z",
+    }
+
+    memo = test_client.get(
+        f"/api/v1/applications/{application['id']}/memo", headers=headers
+    )
+    assert memo.status_code == 200
+    assert memo.json() == {
+        "data": {
+            "id": f"memo_{pending['id'].removeprefix('op_')}",
+            "applicationId": application["id"],
+            "status": "completed",
+            "summary": "Stable cash flow and moderate leverage require lender review.",
+            "recommendation": "review",
+            "generatedAt": "2026-01-02T03:04:05.100000Z",
+        }
+    }
+
+
+def test_get_memo_returns_direct_missing_and_not_ready_errors() -> None:
+    test_client = client()
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+
+    unauthorized = test_client.get("/api/v1/applications/app_missing/memo")
+    assert unauthorized.status_code == 401
+    assert unauthorized.json() == {
+        "code": "unauthorized",
+        "message": "Invalid API key",
+    }
+
+    missing = test_client.get(
+        "/api/v1/applications/app_missing/memo", headers=headers
+    )
+    assert missing.status_code == 404
+    assert missing.json() == {"code": "not_found", "message": "Application not found"}
+
+    application = test_client.post(
+        "/api/v1/applications",
+        headers=headers,
+        json={"borrowerName": "Northstar Coffee"},
+    ).json()["data"]
+    not_ready = test_client.get(
+        f"/api/v1/applications/{application['id']}/memo", headers=headers
+    )
+    assert not_ready.status_code == 409
+    assert not_ready.json() == {
+        "code": "not_ready",
+        "message": "Credit memo is not ready",
+    }
+
+
 def test_openapi_snapshot_is_current() -> None:
     snapshot = Path(__file__).parents[2] / "contracts" / "golden.openapi.json"
     assert snapshot.read_text() == render_openapi()
