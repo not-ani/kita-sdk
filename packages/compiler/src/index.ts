@@ -1,5 +1,7 @@
 import {
+  childPointer,
   compileSchema,
+  generatedOperationNames,
   invalidOperationIdReason,
   isJsonObject,
   resolveLocalReference,
@@ -96,7 +98,11 @@ function assertKnownKeys(
   const allowedKeys = new Set(allowed);
   const unsupported = Object.keys(value).find((key) => !allowedKeys.has(key));
   if (unsupported !== undefined) {
-    throw new ContractError(code, `${pointer}/${unsupported}`, `Unsupported key ${unsupported}`);
+    throw new ContractError(
+      code,
+      childPointer(pointer, unsupported),
+      `Unsupported key ${unsupported}`,
+    );
   }
 }
 
@@ -107,11 +113,11 @@ function responseAt(document: JsonObject, value: unknown, pointer: string): Json
   const resolved = resolveLocalReference(
     document,
     response.$ref,
-    `${pointer}/$ref`,
+    childPointer(pointer, "$ref"),
     "responses",
     throwIssue,
   );
-  return objectAt(resolved?.value, resolved?.pointer ?? `${pointer}/$ref`);
+  return objectAt(resolved?.value, resolved?.pointer ?? childPointer(pointer, "$ref"));
 }
 
 function compileType(document: JsonObject, value: unknown, pointer: string): TypeModel {
@@ -127,14 +133,6 @@ function expectReference(type: TypeModel, pointer: string): string {
   return type.name;
 }
 
-function camelToKebab(value: string): string {
-  return value.replaceAll(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
-}
-
-function camelToSnake(value: string): string {
-  return value.replaceAll(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-}
-
 export function compileOpenApi(value: unknown): ContractModel {
   const document = objectAt(value, "");
   const openapi = stringAt(document.openapi, "/openapi");
@@ -145,13 +143,21 @@ export function compileOpenApi(value: unknown): ContractModel {
   const info = objectAt(document.info, "/info");
   const components = objectAt(document.components, "/components");
   const schemaValues = objectAt(components.schemas, "/components/schemas");
-  const schemas = Object.keys(schemaValues)
-    .sort()
-    .map((name) => ({
+  const schemaByName = new Map<string, SchemaModel>();
+  const compileComponent = (name: string): SchemaModel => {
+    const existing = schemaByName.get(name);
+    if (existing !== undefined) return existing;
+    const schema = {
       name,
-      type: compileType(document, schemaValues[name], `/components/schemas/${name}`),
-    }));
-  const schemaByName = new Map(schemas.map((schema) => [schema.name, schema]));
+      type: compileType(
+        document,
+        schemaValues[name],
+        childPointer("/components/schemas", name),
+      ),
+    };
+    schemaByName.set(name, schema);
+    return schema;
+  };
 
   const securitySchemes = objectAt(components.securitySchemes, "/components/securitySchemes");
   const bearerScheme = objectAt(securitySchemes.KitaBearer, "/components/securitySchemes/KitaBearer");
@@ -170,11 +176,14 @@ export function compileOpenApi(value: unknown): ContractModel {
 
   const operations: OperationModel[] = [];
   const operationIds = new Set<string>();
+  const cliCommands = new Map<string, string>();
+  const mcpTools = new Map<string, string>();
   const paths = objectAt(document.paths, "/paths");
   for (const path of Object.keys(paths).sort()) {
-    const pathItem = objectAt(paths[path], `/paths/${path}`);
+    const pathPointer = childPointer("/paths", path);
+    const pathItem = objectAt(paths[path], pathPointer);
     for (const method of Object.keys(pathItem).sort()) {
-      const pointer = `/paths/${path}/${method}`;
+      const pointer = childPointer(pathPointer, method);
       const operationValue = pathItem[method];
       const availableOperationId =
         isJsonObject(operationValue) &&
@@ -205,44 +214,65 @@ export function compileOpenApi(value: unknown): ContractModel {
           ],
           pointer,
         );
-        const operationId = stringAt(operation.operationId, `${pointer}/operationId`);
+        const operationIdPointer = childPointer(pointer, "operationId");
+        const operationId = stringAt(operation.operationId, operationIdPointer);
         const invalidOperationId = invalidOperationIdReason(operationId);
         if (invalidOperationId !== undefined) {
           throw new ContractError(
             "INVALID_OPERATION_ID",
-            `${pointer}/operationId`,
+            operationIdPointer,
             invalidOperationId,
           );
         }
         if (operationIds.has(operationId)) {
-          throw new ContractError("DUPLICATE_OPERATION_ID", `${pointer}/operationId`, operationId);
+          throw new ContractError("DUPLICATE_OPERATION_ID", operationIdPointer, operationId);
         }
         operationIds.add(operationId);
-        const description = stringAt(operation.description, `${pointer}/description`);
-        if (!Array.isArray(operation.tags) || operation.tags.length === 0) {
-          throw new ContractError("MISSING_TAG", `${pointer}/tags`, "Expected at least one tag");
+        const generatedNames = generatedOperationNames(operationId);
+        const generatedNameCollisions = [
+          ...(cliCommands.has(generatedNames.cliCommand)
+            ? [`CLI command ${generatedNames.cliCommand} from ${cliCommands.get(generatedNames.cliCommand)}`]
+            : []),
+          ...(mcpTools.has(generatedNames.mcpTool)
+            ? [`MCP tool ${generatedNames.mcpTool} from ${mcpTools.get(generatedNames.mcpTool)}`]
+            : []),
+        ];
+        if (generatedNameCollisions.length > 0) {
+          throw new ContractError(
+            "DUPLICATE_GENERATED_OPERATION_NAME",
+            operationIdPointer,
+            `Generated surface collision with ${generatedNameCollisions.join(" and ")}`,
+          );
         }
-        const tag = stringAt(operation.tags[0], `${pointer}/tags/0`);
+        cliCommands.set(generatedNames.cliCommand, operationId);
+        mcpTools.set(generatedNames.mcpTool, operationId);
+        const description = stringAt(operation.description, childPointer(pointer, "description"));
+        if (!Array.isArray(operation.tags) || operation.tags.length === 0) {
+          throw new ContractError("MISSING_TAG", childPointer(pointer, "tags"), "Expected at least one tag");
+        }
+        const tag = stringAt(operation.tags[0], childPointer(childPointer(pointer, "tags"), 0));
         const security = operation.security;
         if (!Array.isArray(security) || security.length !== 1) {
-          throw new ContractError("AMBIGUOUS_AUTH", `${pointer}/security`, "Expected one bearer alternative");
+          throw new ContractError("AMBIGUOUS_AUTH", childPointer(pointer, "security"), "Expected one bearer alternative");
         }
-        const securityRequirement = objectAt(security[0], `${pointer}/security/0`);
+        const securityPointer = childPointer(pointer, "security");
+        const securityRequirement = objectAt(security[0], childPointer(securityPointer, 0));
         if (
           Object.keys(securityRequirement).length !== 1 ||
           !Array.isArray(securityRequirement.KitaBearer) ||
           securityRequirement.KitaBearer.length !== 0
         ) {
-          throw new ContractError("AMBIGUOUS_AUTH", `${pointer}/security`, "Expected KitaBearer only");
+          throw new ContractError("AMBIGUOUS_AUTH", securityPointer, "Expected KitaBearer only");
         }
 
         const parameterValues = operation.parameters ?? [];
+        const parametersPointer = childPointer(pointer, "parameters");
         if (!Array.isArray(parameterValues)) {
-          throw new ContractError("INVALID_PARAMETERS", `${pointer}/parameters`, "Expected an array");
+          throw new ContractError("INVALID_PARAMETERS", parametersPointer, "Expected an array");
         }
         const pathParameterNames = [...path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]);
         const pathParameters = parameterValues.map((value, index): PathParameterModel => {
-          const parameterPointer = `${pointer}/parameters/${index}`;
+          const parameterPointer = childPointer(parametersPointer, index);
           const parameter = objectAt(value, parameterPointer);
           assertKnownKeys(
             parameter,
@@ -252,15 +282,15 @@ export function compileOpenApi(value: unknown): ContractModel {
           if (parameter.in !== "path") {
             throw new ContractError(
               "UNSUPPORTED_PARAMETER_LOCATION",
-              `${parameterPointer}/in`,
+              childPointer(parameterPointer, "in"),
               "Only path parameters are supported",
             );
           }
-          const name = stringAt(parameter.name, `${parameterPointer}/name`);
+          const name = stringAt(parameter.name, childPointer(parameterPointer, "name"));
           if (parameter.required !== true) {
             throw new ContractError(
               "OPTIONAL_PATH_PARAMETER",
-              `${parameterPointer}/required`,
+              childPointer(parameterPointer, "required"),
               "Path parameters must be required",
             );
           }
@@ -271,11 +301,12 @@ export function compileOpenApi(value: unknown): ContractModel {
               `${name} is not present in the path template`,
             );
           }
-          const type = compileType(document, parameter.schema, `${parameterPointer}/schema`);
+          const parameterSchemaPointer = childPointer(parameterPointer, "schema");
+          const type = compileType(document, parameter.schema, parameterSchemaPointer);
           if (type.kind !== "string") {
             throw new ContractError(
               "UNSUPPORTED_PATH_PARAMETER",
-              `${parameterPointer}/schema`,
+              parameterSchemaPointer,
               "Only string path parameters are supported",
             );
           }
@@ -284,7 +315,7 @@ export function compileOpenApi(value: unknown): ContractModel {
         if (new Set(pathParameters.map((parameter) => parameter.name)).size !== pathParameters.length) {
           throw new ContractError(
             "DUPLICATE_PATH_PARAMETER",
-            `${pointer}/parameters`,
+            parametersPointer,
             "Path parameter names must be unique",
           );
         }
@@ -294,19 +325,25 @@ export function compileOpenApi(value: unknown): ContractModel {
         if (missingPathParameter !== undefined) {
           throw new ContractError(
             "MISSING_PATH_PARAMETER",
-            `${pointer}/parameters`,
+            parametersPointer,
             `${missingPathParameter} is not declared`,
           );
         }
 
         let request: OperationModel["request"];
         if (operation.requestBody !== undefined) {
-          const requestBody = objectAt(operation.requestBody, `${pointer}/requestBody`);
-          assertKnownKeys(requestBody, ["content", "required"], `${pointer}/requestBody`);
+          const requestBodyPointer = childPointer(pointer, "requestBody");
+          const requestBody = objectAt(operation.requestBody, requestBodyPointer);
+          assertKnownKeys(requestBody, ["content", "required"], requestBodyPointer);
           if (requestBody.required !== true) {
-            throw new ContractError("OPTIONAL_REQUEST_BODY", `${pointer}/requestBody/required`, "Expected true");
+            throw new ContractError(
+              "OPTIONAL_REQUEST_BODY",
+              childPointer(requestBodyPointer, "required"),
+              "Expected true",
+            );
           }
-          const requestContent = objectAt(requestBody.content, `${pointer}/requestBody/content`);
+          const requestContentPointer = childPointer(requestBodyPointer, "content");
+          const requestContent = objectAt(requestBody.content, requestContentPointer);
           const mediaTypes = Object.keys(requestContent);
           if (
             mediaTypes.length !== 1 ||
@@ -314,7 +351,7 @@ export function compileOpenApi(value: unknown): ContractModel {
           ) {
             throw new ContractError(
               "UNSUPPORTED_REQUEST_MEDIA_TYPE",
-              `${pointer}/requestBody/content`,
+              requestContentPointer,
               "Expected exactly application/json or multipart/form-data",
             );
           }
@@ -322,26 +359,27 @@ export function compileOpenApi(value: unknown): ContractModel {
           if (requestMediaType === undefined) {
             throw new ContractError(
               "UNSUPPORTED_REQUEST_MEDIA_TYPE",
-              `${pointer}/requestBody/content`,
+              requestContentPointer,
               "Missing media type",
             );
           }
-          const requestMediaPointer = `${pointer}/requestBody/content/${requestMediaType.replace("/", "~1")}`;
+          const requestMediaPointer = childPointer(requestContentPointer, requestMediaType);
           const requestMedia = objectAt(
             requestContent[requestMediaType],
             requestMediaPointer,
           );
           assertKnownKeys(requestMedia, ["schema"], requestMediaPointer);
+          const requestSchemaPointer = childPointer(requestMediaPointer, "schema");
           const requestSchema = compileType(
             document,
             requestMedia.schema,
-            `${requestMediaPointer}/schema`,
+            requestSchemaPointer,
           );
-          const requestSchemaName = expectReference(requestSchema, `${requestMediaPointer}/schema`);
+          const requestSchemaName = expectReference(requestSchema, requestSchemaPointer);
           if (requestMediaType === "application/json") {
             request = { kind: "json", mediaType: requestMediaType, schema: requestSchema };
           } else {
-            const multipartSchema = schemaByName.get(requestSchemaName)?.type;
+            const multipartSchema = compileComponent(requestSchemaName).type;
             if (
               multipartSchema?.kind !== "object" ||
               multipartSchema.properties.length !== 1 ||
@@ -351,7 +389,7 @@ export function compileOpenApi(value: unknown): ContractModel {
             ) {
               throw new ContractError(
                 "INVALID_MULTIPART_REQUEST",
-                `${requestMediaPointer}/schema`,
+                requestSchemaPointer,
                 "Expected exactly one required binary field named file",
               );
             }
@@ -364,49 +402,51 @@ export function compileOpenApi(value: unknown): ContractModel {
           }
         }
 
-        const responses = objectAt(operation.responses, `${pointer}/responses`);
+        const responsesPointer = childPointer(pointer, "responses");
+        const responses = objectAt(operation.responses, responsesPointer);
         const successCodes = Object.keys(responses).filter((code) => /^2\d\d$/.test(code));
         if (successCodes.length !== 1) {
           throw new ContractError(
             "AMBIGUOUS_SUCCESS_RESPONSE",
-            `${pointer}/responses`,
+            responsesPointer,
             "Expected exactly one declared 2xx response",
           );
         }
         const successCode = successCodes[0];
         if (successCode === undefined) {
-          throw new ContractError("MISSING_SUCCESS_RESPONSE", `${pointer}/responses`, "Expected a 2xx response");
+          throw new ContractError("MISSING_SUCCESS_RESPONSE", responsesPointer, "Expected a 2xx response");
         }
-        const success = responseAt(document, responses[successCode], `${pointer}/responses/${successCode}`);
-        assertKnownKeys(success, ["content", "description"], `${pointer}/responses/${successCode}`);
-        const successContent = objectAt(success.content, `${pointer}/responses/${successCode}/content`);
+        const successResponsePointer = childPointer(responsesPointer, successCode);
+        const success = responseAt(document, responses[successCode], successResponsePointer);
+        assertKnownKeys(success, ["content", "description"], successResponsePointer);
+        const successContentPointer = childPointer(successResponsePointer, "content");
+        const successContent = objectAt(success.content, successContentPointer);
         if (Object.keys(successContent).join() !== "application/json") {
           throw new ContractError(
             "UNSUPPORTED_RESPONSE_MEDIA_TYPE",
-            `${pointer}/responses/${successCode}/content`,
+            successContentPointer,
             "Expected exactly application/json",
           );
         }
-        const successMedia = objectAt(
-          successContent["application/json"],
-          `${pointer}/responses/${successCode}/content/application~1json`,
-        );
+        const successMediaPointer = childPointer(successContentPointer, "application/json");
+        const successMedia = objectAt(successContent["application/json"], successMediaPointer);
+        const successSchemaPointer = childPointer(successMediaPointer, "schema");
         const envelopeType = compileType(
           document,
           successMedia.schema,
-          `${pointer}/responses/${successCode}/content/application~1json/schema`,
+          successSchemaPointer,
         );
-        const envelopeName = expectReference(envelopeType, `${pointer}/responses/${successCode}`);
-        const envelope = schemaByName.get(envelopeName);
+        const envelopeName = expectReference(envelopeType, successResponsePointer);
+        const envelope = compileComponent(envelopeName);
         if (envelope?.type.kind !== "object") {
-          throw new ContractError("INVALID_SUCCESS_ENVELOPE", `${pointer}/responses/${successCode}`, "Expected an object");
+          throw new ContractError("INVALID_SUCCESS_ENVELOPE", successResponsePointer, "Expected an object");
         }
         const envelopeProperties = envelope.type.properties;
         const dataProperty = envelopeProperties.find((property) => property.name === "data");
         if (envelopeProperties.length !== 1 || dataProperty?.required !== true) {
           throw new ContractError(
             "INVALID_SUCCESS_ENVELOPE",
-            `${pointer}/responses/${successCode}`,
+            successResponsePointer,
             "Expected exactly one required data property",
           );
         }
@@ -414,35 +454,36 @@ export function compileOpenApi(value: unknown): ContractModel {
           .filter((code) => /^[45]\d\d$/.test(code))
           .sort()
           .map((code) => {
-            const response = responseAt(document, responses[code], `${pointer}/responses/${code}`);
-            assertKnownKeys(response, ["content", "description"], `${pointer}/responses/${code}`);
-            const content = objectAt(response.content, `${pointer}/responses/${code}/content`);
+            const responsePointer = childPointer(responsesPointer, code);
+            const response = responseAt(document, responses[code], responsePointer);
+            assertKnownKeys(response, ["content", "description"], responsePointer);
+            const contentPointer = childPointer(responsePointer, "content");
+            const content = objectAt(response.content, contentPointer);
             if (Object.keys(content).join() !== "application/json") {
               throw new ContractError(
                 "UNSUPPORTED_RESPONSE_MEDIA_TYPE",
-                `${pointer}/responses/${code}/content`,
+                contentPointer,
                 "Expected exactly application/json",
               );
             }
-            const media = objectAt(
-              content["application/json"],
-              `${pointer}/responses/${code}/content/application~1json`,
-            );
+            const mediaPointer = childPointer(contentPointer, "application/json");
+            const media = objectAt(content["application/json"], mediaPointer);
             return {
               status: Number(code),
               schema: compileType(
                 document,
                 media.schema,
-                `${pointer}/responses/${code}/content/application~1json/schema`,
+                childPointer(mediaPointer, "schema"),
               ),
             };
           });
         if (errors.length === 0) {
-          throw new ContractError("MISSING_ERROR_RESPONSE", `${pointer}/responses`, "Expected errors");
+          throw new ContractError("MISSING_ERROR_RESPONSE", responsesPointer, "Expected errors");
         }
         for (const error of errors) {
-          const errorName = expectReference(error.schema, `${pointer}/responses/${error.status}`);
-          const errorModel = schemaByName.get(errorName)?.type;
+          const errorResponsePointer = childPointer(responsesPointer, error.status);
+          const errorName = expectReference(error.schema, errorResponsePointer);
+          const errorModel = compileComponent(errorName).type;
           if (
             errorModel?.kind !== "object" ||
             errorModel.properties.length !== 2 ||
@@ -455,7 +496,7 @@ export function compileOpenApi(value: unknown): ContractModel {
           ) {
             throw new ContractError(
               "INVALID_ERROR_RESPONSE",
-              `${pointer}/responses/${error.status}`,
+              errorResponsePointer,
               "Expected required string code and message properties",
             );
           }
@@ -472,9 +513,7 @@ export function compileOpenApi(value: unknown): ContractModel {
           ...(request === undefined ? {} : { request }),
           success: { status: Number(successCode), envelope: envelopeName, data: dataProperty.type },
           errors,
-          sdkMethod: operationId,
-          cliCommand: camelToKebab(operationId),
-          mcpTool: camelToSnake(operationId),
+          ...generatedNames,
         });
       } catch (error) {
         if (
@@ -494,6 +533,7 @@ export function compileOpenApi(value: unknown): ContractModel {
     }
   }
 
+  const schemas = Object.keys(schemaValues).sort().map(compileComponent);
   return {
     title: stringAt(info.title, "/info/title"),
     version: stringAt(info.version, "/info/version"),

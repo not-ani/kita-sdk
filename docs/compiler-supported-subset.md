@@ -28,7 +28,7 @@ Open objects, array-valued `type`, heterogeneous unions, `oneOf`, `allOf`, `not`
 ## Operation rules
 
 - Only `GET` and `POST` operations are generated.
-- Every operation has a unique, lower-camel-case semantic `operationId` that does not collide with generated SDK runtime members, a non-empty `description`, and at least one string tag.
+- Every operation has a unique, lower-camel-case semantic `operationId` that does not collide with generated SDK runtime members or another operation's derived CLI/MCP name, a non-empty `description`, and at least one string tag.
 - The accepted operation keys are `description`, `operationId`, `parameters`, `requestBody`, `responses`, `security`, `summary`, and `tags`.
 - Each operation declares exactly one security alternative: `{ "KitaBearer": [] }`. `KitaBearer` is an HTTP bearer scheme.
 - Only required string path parameters are accepted. Every template name is declared exactly once and no extra parameter is declared.

@@ -461,3 +461,15 @@ export function invalidOperationIdReason(operationId: string): string | undefine
   }
   return undefined;
 }
+
+export function generatedOperationNames(operationId: string): {
+  sdkMethod: string;
+  cliCommand: string;
+  mcpTool: string;
+} {
+  return {
+    sdkMethod: operationId,
+    cliCommand: operationId.replaceAll(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(),
+    mcpTool: operationId.replaceAll(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase(),
+  };
+}

@@ -29,7 +29,10 @@ function renderType(type: TypeModel): string {
   }
   if (type.kind === "number" || type.kind === "integer") return "number";
   if (type.kind === "boolean") return "boolean";
-  if (type.kind === "array") return `readonly ${renderType(type.items)}[]`;
+  if (type.kind === "array") {
+    const items = renderType(type.items);
+    return `readonly ${type.items.kind === "array" || type.items.kind === "nullable" ? `(${items})` : items}[]`;
+  }
   return `{ ${type.properties
     .map((property) => `${JSON.stringify(property.name)}${property.required ? "" : "?"}: ${renderType(property.type)}`)
     .join("; ")} }`;

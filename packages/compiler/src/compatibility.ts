@@ -1,6 +1,7 @@
 import {
   childPointer,
   compileSchema,
+  generatedOperationNames,
   invalidOperationIdReason,
   isJsonObject,
   resolveLocalReference,
@@ -262,6 +263,8 @@ function validateOperation(
   method: string,
   operationValue: unknown,
   operationIdCounts: ReadonlyMap<string, number>,
+  cliCommandOwners: ReadonlyMap<string, ReadonlySet<string>>,
+  mcpToolOwners: ReadonlyMap<string, ReadonlySet<string>>,
 ): { operation: CompatibilityOperation; diagnostics: CompatibilityDiagnostic[] } {
   const pointer = childPointer(childPointer("/paths", path), method);
   const operationObject = isJsonObject(operationValue) ? operationValue : undefined;
@@ -284,6 +287,23 @@ function validateOperation(
       }
       if ((operationIdCounts.get(operationId) ?? 0) > 1) {
         collector.add("DUPLICATE_OPERATION_ID", "missing_semantic_operation_identifier", childPointer(pointer, "operationId"), "operationId must be unique across the contract.");
+      }
+      const generatedNames = generatedOperationNames(operationId);
+      const collisions = [
+        ...((cliCommandOwners.get(generatedNames.cliCommand)?.size ?? 0) > 1
+          ? [`CLI command ${generatedNames.cliCommand}`]
+          : []),
+        ...((mcpToolOwners.get(generatedNames.mcpTool)?.size ?? 0) > 1
+          ? [`MCP tool ${generatedNames.mcpTool}`]
+          : []),
+      ];
+      if (collisions.length > 0) {
+        collector.add(
+          "DUPLICATE_GENERATED_OPERATION_NAME",
+          "missing_semantic_operation_identifier",
+          childPointer(pointer, "operationId"),
+          `Distinct operation identifiers collide on generated ${collisions.join(" and ")}.`,
+        );
       }
     }
     if (typeof operationObject.description !== "string" || operationObject.description.length === 0) {
@@ -476,12 +496,21 @@ export function analyzeOpenApiCompatibility(
   const info = isJsonObject(document.info) ? document.info : {};
   const paths = isJsonObject(document.paths) ? document.paths : {};
   const operationIdCounts = new Map<string, number>();
+  const cliCommandOwners = new Map<string, Set<string>>();
+  const mcpToolOwners = new Map<string, Set<string>>();
   for (const path of Object.keys(paths)) {
     const pathItem = isJsonObject(paths[path]) ? paths[path] : {};
     for (const method of Object.keys(pathItem).filter((key) => operationMethods.has(key))) {
       const operation = isJsonObject(pathItem[method]) ? pathItem[method] : {};
       if (typeof operation.operationId === "string" && operation.operationId.length > 0) {
         operationIdCounts.set(operation.operationId, (operationIdCounts.get(operation.operationId) ?? 0) + 1);
+        const names = generatedOperationNames(operation.operationId);
+        const cliOwners = cliCommandOwners.get(names.cliCommand) ?? new Set<string>();
+        cliOwners.add(operation.operationId);
+        cliCommandOwners.set(names.cliCommand, cliOwners);
+        const mcpOwners = mcpToolOwners.get(names.mcpTool) ?? new Set<string>();
+        mcpOwners.add(operation.operationId);
+        mcpToolOwners.set(names.mcpTool, mcpOwners);
       }
     }
   }
@@ -490,7 +519,17 @@ export function analyzeOpenApiCompatibility(
     const pathItem = isJsonObject(paths[path]) ? paths[path] : {};
     return Object.keys(pathItem)
       .filter((key) => operationMethods.has(key))
-      .map((method) => validateOperation(document, path, method, pathItem[method], operationIdCounts));
+      .map((method) =>
+        validateOperation(
+          document,
+          path,
+          method,
+          pathItem[method],
+          operationIdCounts,
+          cliCommandOwners,
+          mcpToolOwners,
+        ),
+      );
   });
   const operations = results.map((result) => result.operation).sort(operationSort);
   const diagnostics = results.flatMap((result) => result.diagnostics).sort(diagnosticSort);
