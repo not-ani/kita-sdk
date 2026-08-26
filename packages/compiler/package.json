@@ -21,6 +21,8 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc --project tsconfig.json"
+    "build": "tsc --project tsconfig.json",
+    "generate": "bun src/generate.ts",
+    "generate:check": "bun src/generate.ts --check"
   }
 }

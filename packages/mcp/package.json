@@ -22,6 +22,11 @@
   "files": [
     "dist"
   ],
+  "dependencies": {
+    "@kita-lab/sdk": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.17.5",
+    "ajv": "8.17.1"
+  },
   "scripts": {
     "build": "tsc --project tsconfig.json"
   }
