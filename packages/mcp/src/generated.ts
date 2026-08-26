@@ -169,6 +169,60 @@ export const toolDefinitions = [
     }
   },
   {
+    "name": "get_credit_picture",
+    "description": "Retrieves the deterministic credit picture after assessment succeeds.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "annualRevenue": {
+          "type": "number"
+        },
+        "applicationId": {
+          "type": "string"
+        },
+        "debtServiceCoverageRatio": {
+          "type": "number"
+        },
+        "ebitda": {
+          "type": "number"
+        },
+        "riskRating": {
+          "type": "string",
+          "enum": [
+            "high",
+            "low",
+            "medium"
+          ]
+        },
+        "totalDebt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "annualRevenue",
+        "applicationId",
+        "debtServiceCoverageRatio",
+        "ebitda",
+        "riskRating",
+        "totalDebt"
+      ]
+    }
+  },
+  {
     "name": "upload_document",
     "description": "Attaches one financial document to an existing application.",
     "inputSchema": {
@@ -319,6 +373,8 @@ export async function executeGeneratedTool(
       return client.getApplication((input as { "id": string })["id"]);
     case "start_assessment":
       return client.startAssessment((input as { "id": string })["id"]);
+    case "get_credit_picture":
+      return client.getCreditPicture((input as { "id": string })["id"]);
     case "upload_document": {
       const multipartInput = input as { id: string; file: McpFileInput };
       const bytes = Buffer.from(multipartInput.file.base64, "base64");

@@ -83,10 +83,22 @@ async function readyApplication(client: Underwriter, borrowerName: string) {
   return application;
 }
 
-async function runCliCommand(arguments_: readonly string[]) {
+async function completeAssessment(client: Underwriter, applicationId: string) {
+  const started = await client.startAssessment(applicationId);
+  const deadline = Date.now() + 2_000;
+  let observed = await client.getOperation(started.id);
+  while (observed.status === "pending" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    observed = await client.getOperation(started.id);
+  }
+  if (observed.status !== "succeeded") throw new Error("Assessment did not succeed");
+  return observed;
+}
+
+async function runCliCommand(arguments_: readonly string[], commandApiKey = apiKey) {
   const child = spawn("node", ["packages/cli/dist/index.js", ...arguments_], {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, KITA_API_KEY: apiKey, KITA_API_BASE: baseUrl },
+    env: { ...process.env, KITA_API_KEY: commandApiKey, KITA_API_BASE: baseUrl },
   });
   const [stdout, stderr, [code]] = (await Promise.all([
     new Response(child.stdout as never).text(),
@@ -182,6 +194,36 @@ describe("generated application interfaces", () => {
       status: "succeeded",
     });
     expect(observed.completionAt).toBeString();
+  });
+
+  test("the generated SDK unwraps credit pictures and preserves public readiness errors", async () => {
+    const client = new Underwriter({ apiKey, baseUrl });
+    const application = await readyApplication(client, "SDK Credit Borrower");
+
+    await expect(client.getCreditPicture(application.id)).rejects.toMatchObject({
+      status: 409,
+      body: { code: "not_ready", message: "Credit picture is not ready" },
+    });
+    await expect(client.getCreditPicture("app_missing")).rejects.toMatchObject({
+      status: 404,
+      body: { code: "not_found", message: "Application not found" },
+    });
+    await expect(
+      new Underwriter({ apiKey: "invalid", baseUrl }).getCreditPicture(application.id),
+    ).rejects.toMatchObject({
+      status: 401,
+      body: { code: "unauthorized", message: "Invalid API key" },
+    });
+
+    await completeAssessment(client, application.id);
+    await expect(client.getCreditPicture(application.id)).resolves.toEqual({
+      applicationId: application.id,
+      annualRevenue: 1_250_000,
+      ebitda: 250_000,
+      totalDebt: 400_000,
+      debtServiceCoverageRatio: 1.75,
+      riskRating: "medium",
+    });
   });
 
   test("the generated CLI accepts stdin and emits only the unwrapped JSON value", async () => {
@@ -356,6 +398,47 @@ describe("generated application interfaces", () => {
     expect(observed?.completionAt).toBeString();
   });
 
+  test("the generated CLI unwraps credit pictures and emits public readiness errors", async () => {
+    const client = new Underwriter({ apiKey, baseUrl });
+    const application = await readyApplication(client, "CLI Credit Borrower");
+
+    const notReady = await runCliCommand(["get-credit-picture", application.id]);
+    expect(notReady).toMatchObject({ code: 1, stdout: "" });
+    expect(JSON.parse(notReady.stderr)).toEqual({
+      code: "not_ready",
+      message: "Credit picture is not ready",
+    });
+
+    const missing = await runCliCommand(["get-credit-picture", "app_missing"]);
+    expect(missing).toMatchObject({ code: 1, stdout: "" });
+    expect(JSON.parse(missing.stderr)).toEqual({
+      code: "not_found",
+      message: "Application not found",
+    });
+
+    const unauthorized = await runCliCommand(
+      ["get-credit-picture", application.id],
+      "invalid",
+    );
+    expect(unauthorized).toMatchObject({ code: 1, stdout: "" });
+    expect(JSON.parse(unauthorized.stderr)).toEqual({
+      code: "unauthorized",
+      message: "Invalid API key",
+    });
+
+    await completeAssessment(client, application.id);
+    const ready = await runCliCommand(["get-credit-picture", application.id]);
+    expect(ready).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(ready.stdout)).toEqual({
+      applicationId: application.id,
+      annualRevenue: 1_250_000,
+      ebitda: 250_000,
+      totalDebt: 400_000,
+      debtServiceCoverageRatio: 1.75,
+      riskRating: "medium",
+    });
+  });
+
   test("the generated MCP tool validates input and returns structured domain data", async () => {
     const client = new Client({ name: "ticket-02-test", version: "0.0.0" });
     const transport = new StdioClientTransport({
@@ -371,7 +454,7 @@ describe("generated application interfaces", () => {
     await client.connect(transport);
 
     const tools = await client.listTools();
-    expect(tools.tools).toHaveLength(5);
+    expect(tools.tools).toHaveLength(6);
     expect(tools.tools[0]).toMatchObject({
       name: "create_application",
       inputSchema: {
@@ -511,6 +594,94 @@ describe("generated application interfaces", () => {
       status: "succeeded",
     });
 
+    const creditTool = tools.tools.find((tool) => tool.name === "get_credit_picture");
+    expect(creditTool).toMatchObject({
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", minLength: 1 } },
+      },
+      outputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "annualRevenue",
+          "applicationId",
+          "debtServiceCoverageRatio",
+          "ebitda",
+          "riskRating",
+          "totalDebt",
+        ],
+      },
+    });
+    const credit = await client.callTool({
+      name: "get_credit_picture",
+      arguments: { id: created.id },
+    });
+    expect(credit.isError).not.toBe(true);
+    expect(credit.structuredContent).toEqual({
+      applicationId: created.id,
+      annualRevenue: 1_250_000,
+      ebitda: 250_000,
+      totalDebt: 400_000,
+      debtServiceCoverageRatio: 1.75,
+      riskRating: "medium",
+    });
+
+    const notReadyApplication = await client.callTool({
+      name: "create_application",
+      arguments: { borrowerName: "MCP Credit Not Ready" },
+    });
+    const notReady = await client.callTool({
+      name: "get_credit_picture",
+      arguments: { id: (notReadyApplication.structuredContent as { id: string }).id },
+    });
+    expect(notReady.isError).toBe(true);
+    expect(notReady.content).toEqual([
+      {
+        type: "text",
+        text: JSON.stringify({ code: "not_ready", message: "Credit picture is not ready" }),
+      },
+    ]);
+
+    const missingCredit = await client.callTool({
+      name: "get_credit_picture",
+      arguments: { id: "app_missing" },
+    });
+    expect(missingCredit.isError).toBe(true);
+    expect(missingCredit.content).toEqual([
+      {
+        type: "text",
+        text: JSON.stringify({ code: "not_found", message: "Application not found" }),
+      },
+    ]);
+
     await client.close();
+
+    const unauthorizedClient = new Client({ name: "ticket-06-unauthorized", version: "0.0.0" });
+    const unauthorizedTransport = new StdioClientTransport({
+      command: "node",
+      args: ["packages/mcp/dist/index.js"],
+      env: {
+        ...getDefaultEnvironment(),
+        KITA_API_KEY: "invalid",
+        KITA_API_BASE: baseUrl,
+      },
+      stderr: "pipe",
+    });
+    await unauthorizedClient.connect(unauthorizedTransport);
+    const unauthorizedCredit = await unauthorizedClient.callTool({
+      name: "get_credit_picture",
+      arguments: { id: created.id },
+    });
+    expect(unauthorizedCredit.isError).toBe(true);
+    expect(unauthorizedCredit.content).toEqual([
+      {
+        type: "text",
+        text: JSON.stringify({ code: "unauthorized", message: "Invalid API key" }),
+      },
+    ]);
+    await unauthorizedClient.close();
   });
 });

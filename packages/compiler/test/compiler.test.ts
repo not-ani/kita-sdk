@@ -87,6 +87,28 @@ describe("the supported contract", () => {
         mcpTool: "start_assessment",
       },
       {
+        operationId: "getCreditPicture",
+        method: "GET",
+        path: "/api/v1/applications/{id}/credit",
+        description: "Retrieves the deterministic credit picture after assessment succeeds.",
+        tag: "Assessments",
+        pathParameters: [{ name: "id", type: { kind: "string", minLength: 1 } }],
+        success: {
+          status: 200,
+          envelope: "CreditPictureEnvelope",
+          data: { kind: "reference", name: "CreditPicture" },
+        },
+        errors: [
+          { status: 401, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 404, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 409, schema: { kind: "reference", name: "ErrorResponse" } },
+          { status: 422, schema: { kind: "reference", name: "ErrorResponse" } },
+        ],
+        sdkMethod: "getCreditPicture",
+        cliCommand: "get-credit-picture",
+        mcpTool: "get_credit_picture",
+      },
+      {
         operationId: "uploadDocument",
         method: "POST",
         path: "/api/v1/applications/{id}/documents",
@@ -147,6 +169,28 @@ describe("the supported contract", () => {
       kind: "string",
       enum: ["pending", "succeeded"],
     });
+    expect(model.schemas.find((schema) => schema.name === "RiskRating")?.type).toEqual({
+      kind: "string",
+      enum: ["high", "low", "medium"],
+    });
+    const creditPictureSchema = model.schemas.find(
+      (schema) => schema.name === "CreditPicture",
+    )?.type;
+    if (creditPictureSchema?.kind !== "object") {
+      throw new Error("Expected CreditPicture object schema");
+    }
+    expect(creditPictureSchema.properties).toEqual([
+      { name: "annualRevenue", required: true, type: { kind: "number" } },
+      { name: "applicationId", required: true, type: { kind: "string" } },
+      { name: "debtServiceCoverageRatio", required: true, type: { kind: "number" } },
+      { name: "ebitda", required: true, type: { kind: "number" } },
+      {
+        name: "riskRating",
+        required: true,
+        type: { kind: "reference", name: "RiskRating" },
+      },
+      { name: "totalDebt", required: true, type: { kind: "number" } },
+    ]);
     const operationSchema = model.schemas.find((schema) => schema.name === "Operation")?.type;
     if (operationSchema?.kind !== "object") throw new Error("Expected Operation object schema");
     expect(

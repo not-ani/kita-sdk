@@ -283,6 +283,72 @@ def test_get_operation_normalizes_missing_resources_and_authentication() -> None
     assert missing.json() == {"code": "not_found", "message": "Operation not found"}
 
 
+def test_credit_picture_requires_a_succeeded_assessment() -> None:
+    clock = MutableClock()
+    test_client = client(InMemoryStore(clock=clock))
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+
+    unauthorized = test_client.get("/api/v1/applications/app_missing/credit")
+    assert unauthorized.status_code == 401
+    assert unauthorized.json() == {
+        "code": "unauthorized",
+        "message": "Invalid API key",
+    }
+
+    missing = test_client.get(
+        "/api/v1/applications/app_missing/credit", headers=headers
+    )
+    assert missing.status_code == 404
+    assert missing.json() == {"code": "not_found", "message": "Application not found"}
+
+    application = test_client.post(
+        "/api/v1/applications",
+        headers=headers,
+        json={"borrowerName": "Northstar Coffee"},
+    ).json()["data"]
+    before_assessment = test_client.get(
+        f"/api/v1/applications/{application['id']}/credit", headers=headers
+    )
+    assert before_assessment.status_code == 409
+    assert before_assessment.json() == {
+        "code": "not_ready",
+        "message": "Credit picture is not ready",
+    }
+
+    test_client.post(
+        f"/api/v1/applications/{application['id']}/documents",
+        headers=headers,
+        files={"file": ("statements.pdf", b"fixture", "application/pdf")},
+    )
+    test_client.post(
+        f"/api/v1/applications/{application['id']}/assessment/run", headers=headers
+    )
+    while_pending = test_client.get(
+        f"/api/v1/applications/{application['id']}/credit", headers=headers
+    )
+    assert while_pending.status_code == 409
+    assert while_pending.json() == {
+        "code": "not_ready",
+        "message": "Credit picture is not ready",
+    }
+
+    clock.advance(timedelta(milliseconds=50))
+    ready = test_client.get(
+        f"/api/v1/applications/{application['id']}/credit", headers=headers
+    )
+    assert ready.status_code == 200
+    assert ready.json() == {
+        "data": {
+            "applicationId": application["id"],
+            "annualRevenue": 1_250_000,
+            "ebitda": 250_000,
+            "totalDebt": 400_000,
+            "debtServiceCoverageRatio": 1.75,
+            "riskRating": "medium",
+        }
+    }
+
+
 def test_openapi_snapshot_is_current() -> None:
     snapshot = Path(__file__).parents[2] / "contracts" / "golden.openapi.json"
     assert snapshot.read_text() == render_openapi()

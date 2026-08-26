@@ -65,6 +65,57 @@
         "title": "ApplicationStatus",
         "type": "string"
       },
+      "CreditPicture": {
+        "additionalProperties": false,
+        "properties": {
+          "annualRevenue": {
+            "title": "Annualrevenue",
+            "type": "number"
+          },
+          "applicationId": {
+            "title": "Applicationid",
+            "type": "string"
+          },
+          "debtServiceCoverageRatio": {
+            "title": "Debtservicecoverageratio",
+            "type": "number"
+          },
+          "ebitda": {
+            "title": "Ebitda",
+            "type": "number"
+          },
+          "riskRating": {
+            "$ref": "#/components/schemas/RiskRating"
+          },
+          "totalDebt": {
+            "title": "Totaldebt",
+            "type": "number"
+          }
+        },
+        "required": [
+          "applicationId",
+          "annualRevenue",
+          "ebitda",
+          "totalDebt",
+          "debtServiceCoverageRatio",
+          "riskRating"
+        ],
+        "title": "CreditPicture",
+        "type": "object"
+      },
+      "CreditPictureEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CreditPicture"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CreditPictureEnvelope",
+        "type": "object"
+      },
       "Document": {
         "additionalProperties": false,
         "properties": {
@@ -225,6 +276,15 @@
           "succeeded"
         ],
         "title": "OperationStatus",
+        "type": "string"
+      },
+      "RiskRating": {
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "title": "RiskRating",
         "type": "string"
       }
     },
@@ -444,6 +504,85 @@
           }
         ],
         "summary": "Start an underwriting assessment",
+        "tags": [
+          "Assessments"
+        ]
+      }
+    },
+    "/api/v1/applications/{id}/credit": {
+      "get": {
+        "description": "Retrieves the deterministic credit picture after assessment succeeds.",
+        "operationId": "getCreditPicture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditPictureEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The bearer credential is missing or invalid."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application does not exist."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application assessment has not succeeded."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The application identifier is invalid."
+          }
+        },
+        "security": [
+          {
+            "KitaBearer": []
+          }
+        ],
+        "summary": "Get the completed credit picture",
         "tags": [
           "Assessments"
         ]

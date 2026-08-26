@@ -1,4 +1,10 @@
-import { Underwriter, type Application, type Document, type Operation } from "../src/index.js";
+import {
+  Underwriter,
+  type Application,
+  type CreditPicture,
+  type Document,
+  type Operation,
+} from "../src/index.js";
 
 const underwriter = new Underwriter({ apiKey: "explicit" });
 const created: Promise<Application> = underwriter.createApplication({
@@ -26,6 +32,10 @@ const observed: Promise<Operation> = underwriter.getOperation("op_123", {
 
 void assessment;
 void observed;
+
+const creditPicture: Promise<CreditPicture> = underwriter.getCreditPicture("app_123");
+
+void creditPicture;
 
 // @ts-expect-error The API key is explicit and required.
 new Underwriter({});
@@ -59,3 +69,9 @@ underwriter.startAssessment("app_123", { borrowerName: "Northstar Coffee" });
 
 // @ts-expect-error Operation identifiers are required.
 underwriter.getOperation();
+
+// @ts-expect-error Credit-picture reads require an application identifier.
+underwriter.getCreditPicture();
+
+// @ts-expect-error Credit-picture reads do not accept a request body.
+underwriter.getCreditPicture("app_123", { calculate: true });
