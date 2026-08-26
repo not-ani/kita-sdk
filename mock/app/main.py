@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import Depends, FastAPI, Path, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -52,6 +52,8 @@ app = FastAPI(
         "It is not an authoritative Kita API."
     ),
 )
+
+applications: dict[str, Application] = {}
 
 
 @app.exception_handler(ApiError)
@@ -102,4 +104,38 @@ async def create_application(
         status=ApplicationStatus.CREATED,
         created_at=datetime.now(UTC),
     )
+    applications[application.id] = application
+    return ApplicationEnvelope(data=application)
+
+
+@app.get(
+    "/api/v1/applications/{id}",
+    operation_id="getApplication",
+    tags=["Applications"],
+    summary="Get an underwriting application",
+    description="Retrieves an application by identifier.",
+    response_model=ApplicationEnvelope,
+    response_model_by_alias=True,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "The bearer credential is missing or invalid.",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "The application does not exist.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "The application identifier is invalid.",
+        },
+    },
+)
+async def get_application(
+    id: Annotated[str, Path(min_length=1)],
+    _authenticated: Annotated[None, Depends(require_api_key)],
+) -> ApplicationEnvelope:
+    application = applications.get(id)
+    if application is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
     return ApplicationEnvelope(data=application)

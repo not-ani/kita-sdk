@@ -54,6 +54,43 @@ def test_create_application_normalizes_validation_errors() -> None:
     }
 
 
+def test_get_application_returns_the_created_application() -> None:
+    http = client()
+    created = http.post(
+        "/api/v1/applications",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        json={"borrowerName": "Northstar Coffee"},
+    ).json()["data"]
+
+    response = http.get(
+        f"/api/v1/applications/{created['id']}",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"data": created}
+
+
+def test_get_application_normalizes_missing_resources() -> None:
+    response = client().get(
+        "/api/v1/applications/app_missing",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "code": "not_found",
+        "message": "Application not found",
+    }
+
+
+def test_get_application_requires_bearer_authentication() -> None:
+    response = client().get("/api/v1/applications/app_missing")
+
+    assert response.status_code == 401
+    assert response.json() == {"code": "unauthorized", "message": "Invalid API key"}
+
+
 def test_openapi_snapshot_is_current() -> None:
     snapshot = Path(__file__).parents[2] / "contracts" / "golden.openapi.json"
     assert snapshot.read_text() == render_openapi()
