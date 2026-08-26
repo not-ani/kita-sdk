@@ -1,4 +1,4 @@
-import { Underwriter, type Application, type Document } from "../src/index.js";
+import { Underwriter, type Application, type Document, type Operation } from "../src/index.js";
 
 const underwriter = new Underwriter({ apiKey: "explicit" });
 const created: Promise<Application> = underwriter.createApplication({
@@ -18,6 +18,14 @@ const uploaded: Promise<Document> = underwriter.uploadDocument("app_123", {
 });
 
 void uploaded;
+
+const assessment: Promise<Operation> = underwriter.startAssessment("app_123");
+const observed: Promise<Operation> = underwriter.getOperation("op_123", {
+  signal: new AbortController().signal,
+});
+
+void assessment;
+void observed;
 
 // @ts-expect-error The API key is explicit and required.
 new Underwriter({});
@@ -45,3 +53,9 @@ underwriter.uploadDocument("app_123", "./financials.pdf");
 
 // @ts-expect-error Multipart metadata is required alongside the Blob.
 underwriter.uploadDocument("app_123", { data: new Blob() });
+
+// @ts-expect-error Assessment starts have no request body.
+underwriter.startAssessment("app_123", { borrowerName: "Northstar Coffee" });
+
+// @ts-expect-error Operation identifiers are required.
+underwriter.getOperation();

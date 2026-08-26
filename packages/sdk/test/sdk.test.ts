@@ -173,3 +173,48 @@ test("the public SDK serializes one file without owning filesystem behavior", as
   expect(file.type).toBe("application/pdf");
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
 });
+
+test("assessment methods make exactly one request and never poll", async () => {
+  const requests: { url: string; init?: RequestInit }[] = [];
+  const pending = {
+    id: "op_generated",
+    applicationId: "app/with space",
+    kind: "assessment",
+    status: "pending",
+    createdAt: "2026-01-02T03:04:05Z",
+    completionAt: null,
+  } as const;
+  const client = new Underwriter({
+    apiKey: "explicit-test-key",
+    baseUrl: "https://mock.example",
+    fetch: async (input, init) => {
+      requests.push({ url: String(input), init });
+      return Response.json({
+        data: String(input).includes("/operations/")
+          ? { ...pending, status: "succeeded", completionAt: "2026-01-02T03:04:05.050Z" }
+          : pending,
+      });
+    },
+  });
+
+  await expect(client.startAssessment("app/with space")).resolves.toEqual(pending);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    url: "https://mock.example/api/v1/applications/app%2Fwith%20space/assessment/run",
+    init: {
+      method: "POST",
+      headers: { authorization: "Bearer explicit-test-key" },
+    },
+  });
+  expect(requests[0]?.init?.body).toBeUndefined();
+
+  await expect(client.getOperation("op/generated")).resolves.toMatchObject({ status: "succeeded" });
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({
+    url: "https://mock.example/api/v1/operations/op%2Fgenerated",
+    init: {
+      method: "GET",
+      headers: { authorization: "Bearer explicit-test-key" },
+    },
+  });
+});

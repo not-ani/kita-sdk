@@ -1,17 +1,30 @@
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import InMemoryStore, app
 from export_openapi import render_openapi
 
 
 API_KEY = "ticket-02-test-key"
 
 
-def client() -> TestClient:
+class MutableClock:
+    def __init__(self) -> None:
+        self.current = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.current
+
+    def advance(self, delta: timedelta) -> None:
+        self.current += delta
+
+
+def client(store: InMemoryStore | None = None) -> TestClient:
     os.environ["KITA_MOCK_API_KEY"] = API_KEY
+    app.state.store = store or InMemoryStore()
     return TestClient(app)
 
 
@@ -161,6 +174,113 @@ def test_upload_document_rejects_a_missing_application() -> None:
 
     assert response.status_code == 404
     assert response.json() == {"code": "not_found", "message": "Application not found"}
+
+
+def test_start_assessment_requires_an_existing_ready_application() -> None:
+    test_client = client()
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+
+    unauthorized = test_client.post(
+        "/api/v1/applications/app_missing/assessment/run"
+    )
+    assert unauthorized.status_code == 401
+    assert unauthorized.json() == {
+        "code": "unauthorized",
+        "message": "Invalid API key",
+    }
+
+    missing = test_client.post(
+        "/api/v1/applications/app_missing/assessment/run",
+        headers=headers,
+    )
+    assert missing.status_code == 404
+    assert missing.json() == {"code": "not_found", "message": "Application not found"}
+
+    application = test_client.post(
+        "/api/v1/applications",
+        headers=headers,
+        json={"borrowerName": "Northstar Coffee"},
+    ).json()["data"]
+    not_ready = test_client.post(
+        f"/api/v1/applications/{application['id']}/assessment/run",
+        headers=headers,
+    )
+    assert not_ready.status_code == 409
+    assert not_ready.json() == {
+        "code": "not_ready",
+        "message": "Application requires an uploaded document",
+    }
+
+
+def test_assessment_operation_transitions_at_its_readiness_timestamp() -> None:
+    clock = MutableClock()
+    test_client = client(InMemoryStore(clock=clock))
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    application = test_client.post(
+        "/api/v1/applications",
+        headers=headers,
+        json={"borrowerName": "Northstar Coffee"},
+    ).json()["data"]
+    test_client.post(
+        f"/api/v1/applications/{application['id']}/documents",
+        headers=headers,
+        files={"file": ("statements.pdf", b"%PDF-financials", "application/pdf")},
+    )
+
+    started = test_client.post(
+        f"/api/v1/applications/{application['id']}/assessment/run",
+        headers=headers,
+    )
+    assert started.status_code == 202
+    pending = started.json()["data"]
+    assert pending == {
+        "id": pending["id"],
+        "applicationId": application["id"],
+        "kind": "assessment",
+        "status": "pending",
+        "createdAt": "2026-01-02T03:04:05Z",
+        "completionAt": None,
+    }
+
+    before_ready = test_client.get(
+        f"/api/v1/operations/{pending['id']}", headers=headers
+    )
+    assert before_ready.status_code == 200
+    assert before_ready.json() == {"data": pending}
+
+    clock.advance(timedelta(milliseconds=49))
+    still_pending = test_client.get(
+        f"/api/v1/operations/{pending['id']}", headers=headers
+    )
+    assert still_pending.json() == {"data": pending}
+
+    clock.advance(timedelta(milliseconds=1))
+    succeeded = test_client.get(
+        f"/api/v1/operations/{pending['id']}", headers=headers
+    )
+    assert succeeded.status_code == 200
+    assert succeeded.json()["data"] == {
+        **pending,
+        "status": "succeeded",
+        "completionAt": "2026-01-02T03:04:05.050000Z",
+    }
+
+
+def test_get_operation_normalizes_missing_resources_and_authentication() -> None:
+    test_client = client()
+    unauthorized = test_client.get("/api/v1/operations/op_missing")
+    assert unauthorized.status_code == 401
+    assert unauthorized.json() == {
+        "code": "unauthorized",
+        "message": "Invalid API key",
+    }
+
+    missing = test_client.get(
+        "/api/v1/operations/op_missing",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+    )
+    assert missing.status_code == 404
+    assert missing.json() == {"code": "not_found", "message": "Operation not found"}
 
 
 def test_openapi_snapshot_is_current() -> None:

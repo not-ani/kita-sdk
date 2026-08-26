@@ -103,6 +103,72 @@ export const toolDefinitions = [
     }
   },
   {
+    "name": "start_assessment",
+    "description": "Starts a durable assessment for an application with an uploaded document.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "applicationId": {
+          "type": "string"
+        },
+        "completionAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "assessment",
+            "memo"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "succeeded"
+          ]
+        }
+      },
+      "required": [
+        "applicationId",
+        "completionAt",
+        "createdAt",
+        "id",
+        "kind",
+        "status"
+      ]
+    }
+  },
+  {
     "name": "upload_document",
     "description": "Attaches one financial document to an existing application.",
     "inputSchema": {
@@ -172,6 +238,72 @@ export const toolDefinitions = [
         "status"
       ]
     }
+  },
+  {
+    "name": "get_operation",
+    "description": "Retrieves the current state of a durable operation.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "applicationId": {
+          "type": "string"
+        },
+        "completionAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "assessment",
+            "memo"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "succeeded"
+          ]
+        }
+      },
+      "required": [
+        "applicationId",
+        "completionAt",
+        "createdAt",
+        "id",
+        "kind",
+        "status"
+      ]
+    }
   }
 ] as const;
 
@@ -185,6 +317,8 @@ export async function executeGeneratedTool(
       return client.createApplication(input as ApplicationCreateRequest);
     case "get_application":
       return client.getApplication((input as { "id": string })["id"]);
+    case "start_assessment":
+      return client.startAssessment((input as { "id": string })["id"]);
     case "upload_document": {
       const multipartInput = input as { id: string; file: McpFileInput };
       const bytes = Buffer.from(multipartInput.file.base64, "base64");
@@ -197,6 +331,8 @@ export async function executeGeneratedTool(
         contentType: multipartInput.file.contentType,
       });
     }
+    case "get_operation":
+      return client.getOperation((input as { "id": string })["id"]);
     default:
       throw new Error(`Unknown tool: ${toolName}`);
   }

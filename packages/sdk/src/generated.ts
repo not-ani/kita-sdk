@@ -40,6 +40,23 @@ export interface ErrorResponse {
   "message": string;
 }
 
+export interface Operation {
+  "applicationId": string;
+  "completionAt": string | null;
+  "createdAt": string;
+  "id": string;
+  "kind": OperationKind;
+  "status": OperationStatus;
+}
+
+export interface OperationEnvelope {
+  "data": Operation;
+}
+
+export type OperationKind = "assessment" | "memo";
+
+export type OperationStatus = "pending" | "succeeded";
+
 export interface FileInput {
   data: Blob;
   filename: string;
@@ -98,12 +115,32 @@ export class Underwriter {
     ).then((envelope) => envelope.data);
   }
 
+  /** Starts a durable assessment for an application with an uploaded document. */
+  async startAssessment(id: string, options: RequestOptions = {}): Promise<Operation> {
+    return this.request<OperationEnvelope>(
+      "POST",
+      `/api/v1/applications/${encodeURIComponent(id)}/assessment/run`,
+      undefined, {},
+      options,
+    ).then((envelope) => envelope.data);
+  }
+
   /** Attaches one financial document to an existing application. */
   async uploadDocument(id: string, file: FileInput, options: RequestOptions = {}): Promise<Document> {
     return this.requestMultipart<DocumentEnvelope>(
       "POST",
       `/api/v1/applications/${encodeURIComponent(id)}/documents`,
       file, "file",
+      options,
+    ).then((envelope) => envelope.data);
+  }
+
+  /** Retrieves the current state of a durable operation. */
+  async getOperation(id: string, options: RequestOptions = {}): Promise<Operation> {
+    return this.request<OperationEnvelope>(
+      "GET",
+      `/api/v1/operations/${encodeURIComponent(id)}`,
+      undefined, {},
       options,
     ).then((envelope) => envelope.data);
   }
