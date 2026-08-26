@@ -1,0 +1,26 @@
+{
+  "name": "@kita-lab/compiler",
+  "version": "0.0.0",
+  "description": "Strict OpenAPI compiler for the Kita Underwriter SDK Lab",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --project tsconfig.json"
+  }
+}
