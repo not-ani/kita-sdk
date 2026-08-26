@@ -617,7 +617,7 @@ async function main(): Promise<void> {
   const reconstructedDocument = parseYaml(
     await readFile(resolve(root, reconstructedContract), "utf8"),
   );
-  const compatibility = analyzeOpenApiCompatibility(reconstructedDocument);
+  const compatibility = analyzeOpenApiCompatibility(reconstructedDocument, reconstructedContract);
   const artifacts = new Map([
     ...generateArtifacts(compileOpenApi(contractDocument)),
     ["generated/reference/reconstructed-compatibility.json", renderCompatibilityJson(compatibility)],

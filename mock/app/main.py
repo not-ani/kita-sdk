@@ -84,13 +84,67 @@ class InMemoryStore:
     ) -> None:
         self.clock = clock
         self.operation_delay = operation_delay
-        self.applications: dict[str, Application] = {}
-        self.document_contents: dict[str, bytes] = {}
-        self.document_ids_by_application: dict[str, list[str]] = {}
-        self.operations: dict[str, StoredOperation] = {}
+        self._applications: dict[str, Application] = {}
+        self._document_contents: dict[str, bytes] = {}
+        self._document_ids_by_application: dict[str, list[str]] = {}
+        self._operations: dict[str, StoredOperation] = {}
+
+    def create_application(self, borrower_name: str) -> Application:
+        application = Application(
+            id=f"app_{uuid4().hex}",
+            borrower_name=borrower_name,
+            status=ApplicationStatus.CREATED,
+            created_at=self.clock(),
+        )
+        self._applications[application.id] = application
+        return application
+
+    def read_application(self, id: str) -> Application | None:
+        return self._applications.get(id)
+
+    def add_document(
+        self,
+        application_id: str,
+        filename: str,
+        content_type: str,
+        contents: bytes,
+    ) -> Document:
+        document = Document(
+            id=f"doc_{uuid4().hex}",
+            application_id=application_id,
+            filename=filename,
+            content_type=content_type,
+            status=DocumentStatus.UPLOADED,
+        )
+        self._document_contents[document.id] = contents
+        self._document_ids_by_application.setdefault(application_id, []).append(
+            document.id
+        )
+        return document
+
+    def has_document(self, application_id: str) -> bool:
+        return bool(self._document_ids_by_application.get(application_id))
+
+    def create_operation(
+        self, application_id: str, kind: OperationKind
+    ) -> Operation:
+        created_at = self.clock()
+        operation = Operation(
+            id=f"op_{uuid4().hex}",
+            application_id=application_id,
+            kind=kind,
+            status=OperationStatus.PENDING,
+            created_at=created_at,
+            completion_at=None,
+        )
+        self._operations[operation.id] = StoredOperation(
+            operation=operation,
+            ready_at=created_at + self.operation_delay,
+        )
+        return operation
 
     def read_operation(self, id: str) -> Operation | None:
-        stored = self.operations.get(id)
+        stored = self._operations.get(id)
         if stored is None:
             return None
         if self.clock() < stored.ready_at:
@@ -105,7 +159,7 @@ class InMemoryStore:
     def succeeded_operation(
         self, application_id: str, kind: OperationKind
     ) -> StoredOperation | None:
-        for stored in self.operations.values():
+        for stored in self._operations.values():
             operation = stored.operation
             observed = self.read_operation(operation.id)
             if (
@@ -174,13 +228,7 @@ async def create_application(
     _authenticated: Annotated[None, Depends(require_api_key)],
     store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> ApplicationEnvelope:
-    application = Application(
-        id=f"app_{uuid4().hex}",
-        borrower_name=request.borrower_name,
-        status=ApplicationStatus.CREATED,
-        created_at=store.clock(),
-    )
-    store.applications[application.id] = application
+    application = store.create_application(request.borrower_name)
     return ApplicationEnvelope(data=application)
 
 
@@ -212,7 +260,7 @@ async def get_application(
     _authenticated: Annotated[None, Depends(require_api_key)],
     store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> ApplicationEnvelope:
-    application = store.applications.get(id)
+    application = store.read_application(id)
     if application is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
     return ApplicationEnvelope(data=application)
@@ -248,18 +296,15 @@ async def upload_document(
     _authenticated: Annotated[None, Depends(require_api_key)],
     store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> DocumentEnvelope:
-    if id not in store.applications:
+    if store.read_application(id) is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
 
-    document = Document(
-        id=f"doc_{uuid4().hex}",
-        application_id=id,
-        filename=request.file.filename or "document",
-        content_type=request.file.content_type or "application/octet-stream",
-        status=DocumentStatus.UPLOADED,
+    document = store.add_document(
+        id,
+        request.file.filename or "document",
+        request.file.content_type or "application/octet-stream",
+        await request.file.read(),
     )
-    store.document_contents[document.id] = await request.file.read()
-    store.document_ids_by_application.setdefault(id, []).append(document.id)
     return DocumentEnvelope(data=document)
 
 
@@ -296,28 +341,16 @@ async def start_assessment(
     _authenticated: Annotated[None, Depends(require_api_key)],
     store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> OperationEnvelope:
-    if id not in store.applications:
+    if store.read_application(id) is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
-    if not store.document_ids_by_application.get(id):
+    if not store.has_document(id):
         raise ApiError(
             status.HTTP_409_CONFLICT,
             "not_ready",
             "Application requires an uploaded document",
         )
 
-    created_at = store.clock()
-    operation = Operation(
-        id=f"op_{uuid4().hex}",
-        application_id=id,
-        kind=OperationKind.ASSESSMENT,
-        status=OperationStatus.PENDING,
-        created_at=created_at,
-        completion_at=None,
-    )
-    store.operations[operation.id] = StoredOperation(
-        operation=operation,
-        ready_at=created_at + store.operation_delay,
-    )
+    operation = store.create_operation(id, OperationKind.ASSESSMENT)
     return OperationEnvelope(data=operation)
 
 
@@ -387,7 +420,7 @@ async def get_credit_picture(
     _authenticated: Annotated[None, Depends(require_api_key)],
     store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> CreditPictureEnvelope:
-    if id not in store.applications:
+    if store.read_application(id) is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
     if not store.assessment_succeeded(id):
         raise ApiError(
@@ -440,7 +473,7 @@ async def generate_memo(
     _authenticated: Annotated[None, Depends(require_api_key)],
     store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> OperationEnvelope:
-    if id not in store.applications:
+    if store.read_application(id) is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
     if not store.assessment_succeeded(id):
         raise ApiError(
@@ -449,19 +482,7 @@ async def generate_memo(
             "Credit picture is not ready",
         )
 
-    created_at = store.clock()
-    operation = Operation(
-        id=f"op_{uuid4().hex}",
-        application_id=id,
-        kind=OperationKind.MEMO,
-        status=OperationStatus.PENDING,
-        created_at=created_at,
-        completion_at=None,
-    )
-    store.operations[operation.id] = StoredOperation(
-        operation=operation,
-        ready_at=created_at + store.operation_delay,
-    )
+    operation = store.create_operation(id, OperationKind.MEMO)
     return OperationEnvelope(data=operation)
 
 
@@ -497,7 +518,7 @@ async def get_memo(
     _authenticated: Annotated[None, Depends(require_api_key)],
     store: Annotated[InMemoryStore, Depends(get_store)],
 ) -> CreditMemoEnvelope:
-    if id not in store.applications:
+    if store.read_application(id) is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, "not_found", "Application not found")
     stored = store.succeeded_operation(id, OperationKind.MEMO)
     if stored is None:
