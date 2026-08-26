@@ -29,7 +29,7 @@ function renderType(type: TypeModel): string {
   }
   if (type.kind === "number" || type.kind === "integer") return "number";
   if (type.kind === "boolean") return "boolean";
-  if (type.kind === "array") return `readonly ${renderType(type.items)}[]`;
+  if (type.kind === "array") return `ReadonlyArray<${renderType(type.items)}>`;
   return `{ ${type.properties
     .map((property) => `${JSON.stringify(property.name)}${property.required ? "" : "?"}: ${renderType(property.type)}`)
     .join("; ")} }`;
@@ -617,7 +617,7 @@ async function main(): Promise<void> {
   const reconstructedDocument = parseYaml(
     await readFile(resolve(root, reconstructedContract), "utf8"),
   );
-  const compatibility = analyzeOpenApiCompatibility(reconstructedDocument);
+  const compatibility = analyzeOpenApiCompatibility(reconstructedDocument, reconstructedContract);
   const artifacts = new Map([
     ...generateArtifacts(compileOpenApi(contractDocument)),
     ["generated/reference/reconstructed-compatibility.json", renderCompatibilityJson(compatibility)],

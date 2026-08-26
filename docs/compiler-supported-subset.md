@@ -28,7 +28,7 @@ Open objects, array-valued `type`, heterogeneous unions, `oneOf`, `allOf`, `not`
 ## Operation rules
 
 - Only `GET` and `POST` operations are generated.
-- Every operation has a unique, lower-camel-case semantic `operationId`, a non-empty `description`, and at least one string tag.
+- Every operation has a unique, lower-camel-case semantic `operationId` that does not collide with generated SDK runtime members or another operation's derived CLI/MCP name, a non-empty `description`, and at least one string tag.
 - The accepted operation keys are `description`, `operationId`, `parameters`, `requestBody`, `responses`, `security`, `summary`, and `tags`.
 - Each operation declares exactly one security alternative: `{ "KitaBearer": [] }`. `KitaBearer` is an HTTP bearer scheme.
 - Only required string path parameters are accepted. Every template name is declared exactly once and no extra parameter is declared.
@@ -59,3 +59,4 @@ Compatibility analysis evaluates every operation independently so one weak compo
 - `operationId`: the source identifier when the operation supplies one.
 
 The committed compatibility JSON is the automation interface. The Markdown report is a human projection of the same sorted findings. Both label the reconstructed source as public, unofficial, and non-authoritative.
+Both formats identify the source contract and compiler version in generated metadata or their generated header.

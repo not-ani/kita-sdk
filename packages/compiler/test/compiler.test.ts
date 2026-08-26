@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import * as ts from "typescript";
 
 import {
   ContractError,
@@ -19,6 +20,30 @@ async function reconstructedContract(): Promise<Record<string, unknown>> {
   return Bun.YAML.parse(
     await readFile("docs/kita-underwriter-reconstructed.openapi.yaml", "utf8"),
   ) as Record<string, unknown>;
+}
+
+function typeScriptDiagnostics(source: string): readonly string[] {
+  const fileName = "/generated-sdk.ts";
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2022,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    noEmit: true,
+    strict: true,
+    skipLibCheck: true,
+  };
+  const host = ts.createCompilerHost(options);
+  const readSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (requested, languageVersion, onError, shouldCreateNewSourceFile) =>
+    requested === fileName
+      ? ts.createSourceFile(fileName, source, languageVersion, true)
+      : readSourceFile(requested, languageVersion, onError, shouldCreateNewSourceFile);
+  host.fileExists = (requested) => requested === fileName || ts.sys.fileExists(requested);
+  host.readFile = (requested) => requested === fileName ? source : ts.sys.readFile(requested);
+  return ts.getPreEmitDiagnostics(ts.createProgram([fileName], options, host)).map((diagnostic) =>
+    ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+  );
 }
 
 describe("the supported contract", () => {
@@ -341,8 +366,245 @@ describe("the supported contract", () => {
     expect(() => compileOpenApi(document)).toThrow(
       new ContractError(
         "INVALID_MULTIPART_REQUEST",
-        "/paths//api/v1/applications/{id}/documents/post/requestBody/content/multipart~1form-data/schema",
+        "/paths/~1api~1v1~1applications~1{id}~1documents/post/requestBody/content/multipart~1form-data/schema",
         "Expected exactly one required binary field named file",
+        "uploadDocument",
+      ),
+    );
+  });
+
+  test("rejects generator-unsafe operation identifiers with operation context", async () => {
+    const document = await goldenContract();
+    const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+    paths["/api/v1/applications"]!.post!.operationId = "create-application";
+
+    expect(analyzeOpenApiCompatibility(document).diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "INVALID_OPERATION_ID",
+        pointer: "/paths/~1api~1v1~1applications/post/operationId",
+        operationId: "create-application",
+      }),
+    );
+    expect(() => compileOpenApi(document)).toThrow(
+      new ContractError(
+        "INVALID_OPERATION_ID",
+        "/paths/~1api~1v1~1applications/post/operationId",
+        "operationId must be lower camel case for generated consumer surfaces",
+        "create-application",
+      ),
+    );
+  });
+
+  test("includes an available operation identifier on ordinary compiler failures", async () => {
+    const document = await goldenContract();
+    const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+    paths["/api/v1/applications"]!.post!.security = [];
+
+    try {
+      compileOpenApi(document);
+      throw new Error("Expected compilation to fail");
+    } catch (error) {
+      expect(error).toMatchObject({
+        code: "AMBIGUOUS_AUTH",
+        pointer: "/paths/~1api~1v1~1applications/post/security",
+        operationId: "createApplication",
+      });
+    }
+  });
+
+  test("rejects distinct operation identifiers that collide on generated surfaces", async () => {
+    const document = await goldenContract();
+    const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+    paths["/api/v1/applications"]!.post!.operationId = "getURL";
+    paths["/api/v1/applications/{id}"]!.get!.operationId = "getUrl";
+
+    const compatibility = analyzeOpenApiCompatibility(document);
+    expect(
+      compatibility.diagnostics
+        .filter((diagnostic) => diagnostic.code === "DUPLICATE_GENERATED_OPERATION_NAME")
+        .map((diagnostic) => diagnostic.operationId)
+        .sort(),
+    ).toEqual(["getURL", "getUrl"]);
+    expect(() => compileOpenApi(document)).toThrow(
+      new ContractError(
+        "DUPLICATE_GENERATED_OPERATION_NAME",
+        "/paths/~1api~1v1~1applications~1{id}/get/operationId",
+        "Generated surface collision with CLI command get-url from getURL and MCP tool get_url from getURL",
+        "getUrl",
+      ),
+    );
+  });
+
+  test("escapes slashes and tildes in compiler JSON pointers", async () => {
+    const document = await goldenContract();
+    const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+    const operation = paths["/api/v1/applications"]!;
+    delete paths["/api/v1/applications"];
+    paths["/api/v1/applications~archive"] = operation;
+    operation.post!.security = [];
+
+    expect(analyzeOpenApiCompatibility(document).diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "AMBIGUOUS_AUTHENTICATION",
+        pointer: "/paths/~1api~1v1~1applications~0archive/post/security",
+        operationId: "createApplication",
+      }),
+    );
+    try {
+      compileOpenApi(document);
+      throw new Error("Expected compilation to fail");
+    } catch (error) {
+      expect(error).toMatchObject({
+        code: "AMBIGUOUS_AUTH",
+        pointer: "/paths/~1api~1v1~1applications~0archive/post/security",
+        operationId: "createApplication",
+      });
+    }
+  });
+
+  test("compiles every supported success data shape that compatibility accepts", async () => {
+    const cases = [
+      [{ type: "string" }, { kind: "string" }, "Promise<string>"],
+      [
+        { type: "array", items: { type: "integer" } },
+        { kind: "array", items: { kind: "integer" } },
+        "Promise<ReadonlyArray<number>>",
+      ],
+      [
+        {
+          type: "object",
+          properties: { score: { type: "number" } },
+          required: ["score"],
+          additionalProperties: false,
+        },
+        {
+          kind: "object",
+          properties: [{ name: "score", required: true, type: { kind: "number" } }],
+          additionalProperties: false,
+        },
+        'Promise<{ "score": number }>',
+      ],
+    ] as const;
+
+    for (const [dataSchema, expectedType, generatedReturn] of cases) {
+      const document = await goldenContract();
+      const components = document.components as Record<string, Record<string, unknown>>;
+      const schemas = components.schemas as Record<string, Record<string, unknown>>;
+      const envelope = schemas.ApplicationEnvelope as Record<string, unknown>;
+      const properties = envelope.properties as Record<string, unknown>;
+      properties.data = structuredClone(dataSchema);
+
+      expect(analyzeOpenApiCompatibility(document).diagnostics).toEqual([]);
+      const model = compileOpenApi(document);
+      expect(
+        model.operations.find((operation) => operation.operationId === "createApplication")?.success
+          .data,
+      ).toEqual(expectedType);
+      const sdk = generateArtifacts(model).get("packages/sdk/src/generated.ts");
+      expect(sdk).toBeDefined();
+      expect(sdk).toContain(generatedReturn);
+      expect(generatedReturn).not.toContain("any");
+      expect(generatedReturn).not.toContain("unknown");
+    }
+  });
+
+  test("renders enum and nullable-object arrays as type-checked generic types", async () => {
+    const document = await goldenContract();
+    const components = document.components as Record<string, Record<string, unknown>>;
+    const schemas = components.schemas as Record<string, Record<string, unknown>>;
+    const envelope = schemas.ApplicationEnvelope as Record<string, unknown>;
+    const properties = envelope.properties as Record<string, unknown>;
+    properties.data = {
+      type: "array",
+      items: { type: "string", enum: ["draft", "complete"] },
+    };
+    schemas.NullableObjectList = {
+      type: "array",
+      items: {
+        anyOf: [
+          {
+            type: "object",
+            properties: { score: { type: "number" } },
+            required: ["score"],
+            additionalProperties: false,
+          },
+          { type: "null" },
+        ],
+      },
+    };
+
+    expect(analyzeOpenApiCompatibility(document).diagnostics).toEqual([]);
+    const model = compileOpenApi(document);
+    expect(
+      model.operations.find((operation) => operation.operationId === "createApplication")?.success
+        .data,
+    ).toEqual({
+      kind: "array",
+      items: { kind: "string", enum: ["complete", "draft"] },
+    });
+    expect(model.schemas.find((schema) => schema.name === "NullableObjectList")?.type).toEqual({
+      kind: "array",
+      items: {
+        kind: "nullable",
+        type: {
+          kind: "object",
+          additionalProperties: false,
+          properties: [{ name: "score", required: true, type: { kind: "number" } }],
+        },
+      },
+    });
+
+    const sdk = generateArtifacts(model).get("packages/sdk/src/generated.ts");
+    expect(sdk).toBeDefined();
+    if (sdk === undefined) throw new Error("Expected generated SDK artifact");
+    expect(sdk).toContain('Promise<ReadonlyArray<"complete" | "draft">>');
+    expect(sdk).toContain(
+      'export type NullableObjectList = ReadonlyArray<{ "score": number } | null>;',
+    );
+    expect(typeScriptDiagnostics(sdk)).toEqual([]);
+  });
+
+  test("uses the same schema diagnostics for compatibility and compilation", async () => {
+    const document = await goldenContract();
+    const components = document.components as Record<string, Record<string, unknown>>;
+    const schemas = components.schemas as Record<string, Record<string, unknown>>;
+    const application = schemas.Application as Record<string, unknown>;
+    const properties = application.properties as Record<string, Record<string, unknown>>;
+    properties.borrowerName!.minLength = -1;
+
+    const report = analyzeOpenApiCompatibility(document);
+    expect(report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "INVALID_SCHEMA",
+        pointer: "/components/schemas/Application/properties/borrowerName/minLength",
+        operationId: "createApplication",
+      }),
+    );
+    try {
+      compileOpenApi(document);
+      throw new Error("Expected compilation to fail");
+    } catch (error) {
+      expect(error).toMatchObject({
+        code: "INVALID_SCHEMA",
+        pointer: "/components/schemas/Application/properties/borrowerName/minLength",
+        reason: "Expected a non-negative integer",
+        operationId: "createApplication",
+      });
+    }
+  });
+
+  test("rejects schema reference cycles during compilation", async () => {
+    const document = await goldenContract();
+    const components = document.components as Record<string, Record<string, unknown>>;
+    const schemas = components.schemas as Record<string, Record<string, unknown>>;
+    schemas.Application = { $ref: "#/components/schemas/Application" };
+
+    expect(() => compileOpenApi(document)).toThrow(
+      new ContractError(
+        "CYCLIC_REFERENCE",
+        "/components/schemas/Application/$ref",
+        "Reference cycle reaches #/components/schemas/Application",
+        "createApplication",
       ),
     );
   });
@@ -417,6 +679,7 @@ describe("the supported contract", () => {
       expect(error).toMatchObject({
         code: "UNRESOLVED_REFERENCE",
         pointer: "/components/schemas/ApplicationEnvelope/properties/data/$ref",
+        operationId: "createApplication",
       });
     }
   });
@@ -461,6 +724,24 @@ describe("compatibility diagnostics", () => {
 
     expect(renderCompatibilityJson(first)).toBe(renderCompatibilityJson(second));
     expect(renderCompatibilityMarkdown(first)).toBe(renderCompatibilityMarkdown(second));
+  });
+
+  test("records source identity and compiler version in both compatibility formats", () => {
+    const report = analyzeOpenApiCompatibility(
+      compatibilityFixtures.unsupportedConstruct(),
+      "fixtures/compatibility.openapi.json",
+    );
+
+    expect(report.metadata).toEqual({
+      sourceContract: "fixtures/compatibility.openapi.json",
+      compilerVersion: "0.0.0",
+    });
+    expect(renderCompatibilityJson(report)).toContain(
+      '"sourceContract": "fixtures/compatibility.openapi.json"',
+    );
+    expect(renderCompatibilityMarkdown(report).startsWith(
+      "<!-- Generated from fixtures/compatibility.openapi.json by @kita-lab/compiler v0.0.0. Do not edit. -->",
+    )).toBe(true);
   });
 
   test("reports every reconstructed operation deterministically", async () => {
