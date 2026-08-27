@@ -1,3 +1,13 @@
+**Why:** Before our call today, I wanted to actually understand the product, so I tried integrating with the Underwriter API myself. I couldn't find an OpenAPI route, so I ended up tracing the public API surface and reconstructing enough of the contract to generate a small typed SDK. Rather than hand-writing an SDK just for Kita, I spent some time building a compiler that generates all of this from any given OpenAPI spec.
+
+**What:** A project that takes an OpenAPI spec and generates a typed SDK, an MCP server, and a CLI.
+
+Node only for now, no Python yet. The docs advertise SDKs in multiple languages, but this is a foundational base to build from.
+
+One caveat: I spent under an hour on this. It's a super basic MVP, not production ready by any means.
+
+Everything below this line is LLM generated.
+
 # Kita Underwriter SDK Lab
 
 > [!IMPORTANT]
